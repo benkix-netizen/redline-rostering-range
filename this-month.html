@@ -53,6 +53,8 @@
   }
   .cal-btn:hover { opacity: 0.8; }
   .cal-btn.small { font-size: 10px; padding: 3px 8px; }
+  .all-sets-row { margin: -0.75rem 0 1.5rem; color: #e8e8ea; display: none; }
+  .all-sets-row .cal-btn { font-size: 13px; padding: 8px 14px; }
   .day-card {
     border-radius: 10px; padding: 0.9rem 1.1rem; margin-bottom: 0.75rem;
     border: 1px solid rgba(255,255,255,0.08);
@@ -94,6 +96,7 @@
         <option value="">— None selected —</option>
       </select>
     </div>
+    <div class="all-sets-row" id="all-sets-row"></div>
     <div class="status-msg" id="status-msg"><i class="ti ti-loader"></i> Loading both rosters…</div>
     <div class="venues" id="venues" style="display:none"></div>
   </div>
@@ -579,10 +582,10 @@
       `SUMMARY:${icsEscape(venue.name)} — ${icsEscape(djName)} set`,
       `LOCATION:${icsEscape(venue.name)}`,
       `ORGANIZER;CN=${icsEscape(venue.organizerName)}:mailto:${ORGANIZER_EMAIL}`,
-      `ATTENDEE;CN=${icsEscape(djName)};RSVP=TRUE:mailto:${djEmail}`,
+      djEmail ? `ATTENDEE;CN=${icsEscape(djName)};RSVP=TRUE:mailto:${djEmail}` : "",
       "STATUS:CONFIRMED",
       "END:VEVENT"
-    ].join("\r\n");
+    ].filter(Boolean).join("\r\n");
   }
 
   function buildIcs(vevents) {
@@ -864,7 +867,42 @@
     return col;
   }
 
+  // Each venue column's own "Add my sets" only covers that venue, so a DJ
+  // booked across several venues needs one export spanning all of them.
+  // A venue with no email on file for the DJ borrows one from another venue.
+  function renderAllSetsButton(selectedDJ) {
+    const row = document.getElementById("all-sets-row");
+    row.innerHTML = "";
+    row.style.display = "none";
+    if (!selectedDJ) return;
+
+    const venueEmail = key => currentEmailMaps[key]?.[selectedDJ];
+    const fallbackEmail = VENUES.map(v => venueEmail(v.key)).find(Boolean)
+      || eventsEmailMap[selectedDJ] || neoEmailMap[selectedDJ] || null;
+
+    const vevents = [
+      ...currentResults.flatMap(({ venue, slots }) => slots
+        .filter(s => s.assignedDJ === selectedDJ)
+        .map(s => buildVevent(venue, s, selectedDJ, venueEmail(venue.key) || fallbackEmail))),
+      ...eventsData.flatMap(ev => ev.slots
+        .filter(s => s.assigned === selectedDJ)
+        .map(s => buildEventVevent(ev, s, selectedDJ, eventsEmailMap[selectedDJ] || fallbackEmail))),
+      ...neoSlots
+        .filter(s => s.assigned === selectedDJ)
+        .map(s => buildNeoVevent(s, selectedDJ, neoEmailMap[selectedDJ] || fallbackEmail))
+    ].filter(Boolean);
+    if (vevents.length === 0) return;
+
+    const btn = document.createElement("button");
+    btn.className = "cal-btn";
+    btn.innerHTML = `<i class="ti ti-calendar-plus"></i> Add all my sets — every venue (${vevents.length})`;
+    btn.onclick = () => downloadIcs(`${slugify(selectedDJ)}-all-venues-${slugify(MONTHS[new Date().getMonth()])}.ics`, vevents);
+    row.appendChild(btn);
+    row.style.display = "block";
+  }
+
   function renderAll(selectedDJ) {
+    renderAllSetsButton(selectedDJ);
     const container = document.getElementById("venues");
     container.innerHTML = "";
     currentResults.forEach(({ venue, monthIdx, year, slots }) =>
