@@ -79,9 +79,8 @@ const pend = env.run("rows_('People').filter(function(p){return p.status==='pend
 r = env.post(Object.assign({ action: 'admin.approve', personId: pend.id, access: [{ venue: 'LKF', role: 'DJ' }] }, K)); ok(r.ok && env.mails.some(m => m.to === 'test@x.com'), 'approve sends welcome');
 
 // Decline far ahead = no fault; client + public
-const jan = env.run("rows_('Shifts').filter(function(s){return s.date==='2027-01-08'&&s.venue==='LKF'})[0]");
-env.post(Object.assign({ action: 'admin.assign', shiftId: jan.id, personId: 'P009' }, K));
-const clazMail = env.mails.slice(-1)[0]; page = env.get(linkParams(linksIn(clazMail)[1])); ok(/No worries/.test(page.html), 'decline 5 weeks ahead');
+env.post(Object.assign({ action: 'admin.assign', shiftId: 'S0024', personId: 'P009', reason: 'my call' }, K));
+const clazMail = env.mails.filter(m => /booked/.test(m.subject)).slice(-1)[0]; page = env.get(linkParams(linksIn(clazMail)[1])); ok(/No worries/.test(page.html), 'decline 2 weeks ahead');
 const dl = env.run("rows_('ChangeLog').slice(-1)[0]"); ok(dl.reason === 'declined booking' && dl.fault === '', 'early decline is no-fault');
 r = env.post({ action: 'public.roster' }); ok(r.ok && r.lineup.length > 10 && !JSON.stringify(r).includes('@'), 'public roster has no emails');
 r = env.post({ action: 'client.get', code: seed.venues[0].clientCode }); ok(r.ok && r.lineup.every(x => x.venue === 'LKF'), 'client view LKF only');
@@ -104,8 +103,45 @@ env.mails.length = 0; env.setNow(new Date('2026-12-25T23:00:00Z')); env.run('dai
 ok(env.mails.some(m => /^Late: Availability/.test(m.subject) && /only be offered sets that are still open/.test(m.htmlBody)), 'late nudge the day after, with the leftovers wording');
 env.mails.length = 0; env.setNow(new Date('2026-12-19T23:00:00Z')); env.run('daily()');
 ok(!env.mails.some(m => /Availability/.test(m.subject)), 'no nudge on other days');
+env.setNow(new Date('2026-12-01T04:00:00Z'));
+const rk = env.run("RL.rank(find_('Shifts','id','S0022'), ctx_())");
+const muRow = rk.good.concat(rk.other).find(x => x.name === 'Mu'), sefRow = rk.good.concat(rk.other).find(x => x.name === 'Sef');
+ok(muRow.warn.some(w => /late/.test(w)), 'picker tags Mu as late: ' + muRow.warn.join(', '));
 const meR = env.post({ action: 'me.get', t: seed.people.find(p => p.name === 'Mu').token }); ok(meR.deadlines && meR.punctuality, 'DJ page gets deadlines');
-
-process.exitCode = fails ? 1 : 0;
+// Draft -> auto-fill -> publish
+env.setNow(new Date('2026-12-26T00:00:00Z'));
+env.mails.length = 0;
+r = env.post(Object.assign({ action: 'admin.generate', venue: 'DISC', month: '2027-01' }, K)); ok(r.ok && r.added > 0, 'January Discovery drafts: ' + r.added);
+const janLkf = env.run("rows_('Shifts').filter(function(s){return s.venue==='LKF'&&s.date.slice(0,7)==='2027-01'&&!s.published})");
+ok(janLkf.length > 20, 'January LKF sets are drafts');
+// availability for January: Mu yes everything at LKF, Sef yes Thursdays, Clinton yes Discovery
+const pid = n => seed.people.find(p => p.name === n).id;
+const ans = [];
+env.run("rows_('Shifts').filter(function(s){return s.date.slice(0,7)==='2027-01'})").forEach(s => {
+  const wd = env.ctx.RL.weekday(s.date);
+  if (s.venue === 'LKF') ans.push(['Mu', s]); if (s.venue === 'LKF' && wd === 'Thursday') ans.push(['Sef', s]); if (s.venue === 'DISC') ans.push(['Clinton Cai', s]);
+});
+const byP = {}; ans.forEach(([n, s]) => (byP[n] = byP[n] || []).push({ date: s.date, venue: s.venue, position: s.position, start: s.start, answer: 'yes' }));
+Object.keys(byP).forEach(n => env.post({ action: 'me.availability', t: seed.people.find(p => p.name === n).token, answers: byP[n] }));
+r = env.post(Object.assign({ action: 'admin.autofill', month: '2027-01', venue: 'all' }, K));
+ok(r.ok && r.filled > 20 && env.mails.length === 0, 'auto-fill filled ' + r.filled + ', left ' + r.left + ', no emails');
+const thu = env.run("rows_('Shifts').filter(function(s){return s.venue==='LKF'&&s.date==='2027-01-14'})");
+ok(thu.length === 2 && thu[0].personId && thu[0].personId === thu[1].personId, 'Thursday double kept together: ' + thu.map(s => s.personId).join('/'));
+// draft is invisible to DJs and the public
+r = env.post({ action: 'me.get', t: seed.people.find(p => p.name === 'Mu').token }); ok(!r.shifts.some(s => s.date >= '2027-01-01'), 'draft not on DJ page');
+r = env.post({ action: 'public.roster', from: '2027-01-01', to: '2027-01-31' }); ok(r.lineup.length === 0, 'draft not public');
+// draft change: no reason, no log
+const logLen = env.run("rows_('ChangeLog').length");
+r = env.post(Object.assign({ action: 'admin.assign', shiftId: thu[0].id, personId: pid('Mu') }, K)); ok(r.ok && r.draft && env.run("rows_('ChangeLog').length") === logLen, 'draft change needs no reason and is not logged');
+// publish: one email per DJ
+env.mails.length = 0;
+r = env.post(Object.assign({ action: 'admin.publish', month: '2027-01', venue: 'all' }, K));
+ok(r.ok && r.published > 20 && r.emailed === env.mails.length && env.mails.every(m => /Your January 2027 sets/.test(m.subject)), 'published ' + r.published + ', ' + r.emailed + ' emails, ' + r.open + ' open');
+const muPub = env.mails.find(m => m.to === 'mu@example.com' || m.to === 'andrewsoo46@gmail.com');
+page = env.get(linkParams(linksIn(muPub)[0])); ok(/Confirmed \d+ sets/.test(page.html), 'confirm all link');
+r = env.post({ action: 'me.get', t: seed.people.find(p => p.name === 'Mu').token }); ok(r.shifts.some(s => s.date >= '2027-01-01' && s.status === 'confirmed'), 'January now on DJ page, confirmed');
+const pubLog = env.run("rows_('ChangeLog').slice(-1)[0]"); ok(pubLog.action === 'publish', 'publish logged: ' + pubLog.note);
+// after publishing, changes need reasons again
+r = env.post(Object.assign({ action: 'admin.assign', shiftId: thu[0].id, personId: pid('Sef') }, K)); ok(!r.ok && /reason/.test(r.error), 'published sets need a reason again');
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exitCode = fails ? 1 : 0;

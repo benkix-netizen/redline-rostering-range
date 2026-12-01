@@ -45,6 +45,8 @@ function route_(b) {
     case 'admin.saveShift': return { shift: saveShift_(b.shift, by) };
     case 'admin.cancelShift': return { shift: cancelShift_(b.shiftId, b.reason, b.note, by) };
     case 'admin.generate': return { added: generate_(b.venue, b.month, by) };
+    case 'admin.publish': return publish_(b.month, b.venue, by);
+    case 'admin.autofill': return autofill_(b.month, b.venue);
     case 'admin.saveEvent': return { event: saveEvent_(b.event, b.slots, by) };
     case 'admin.cover': return requestCover_(b.shiftId, b.reason, b.note, by);
     case 'admin.swapDecision': return decideSwap_(b.reqId, !!b.approve, by);
@@ -97,9 +99,9 @@ function meRoute_(a, b, p) {
   var n = now_();
   if (a === 'me.get') {
     var today = n.date;
-    var mine = rows_('Shifts').filter(function (s) { return s.personId === p.id && s.date >= RL.isoFromDayNum(RL.dayNum(today) - 1) && s.status !== 'cancelled'; });
+    var mine = rows_('Shifts').filter(function (s) { return s.published && s.personId === p.id && s.date >= RL.isoFromDayNum(RL.dayNum(today) - 1) && s.status !== 'cancelled'; });
     var nights = {}; mine.forEach(function (s) { nights[s.date + '|' + s.venue + '|' + s.eventId] = 1; });
-    var team = rows_('Shifts').filter(function (s) { return nights[s.date + '|' + s.venue + '|' + s.eventId] && s.status !== 'cancelled'; })
+    var team = rows_('Shifts').filter(function (s) { return s.published && nights[s.date + '|' + s.venue + '|' + s.eventId] && s.status !== 'cancelled'; })
       .map(function (s) { return { id: s.id, date: s.date, venue: s.venue, eventId: s.eventId, position: s.position, start: s.start, end: s.end, name: personName_(s.personId) }; });
     var liveVenue = {}; rows_('Venues').forEach(function (v) { if (RL.norm(v.active) !== 'no') liveVenue[v.code] = 1; });
     var myVenues = rows_('Access').filter(function (x) { return x.personId === p.id && RL.norm(x.allowed) !== 'no' && liveVenue[x.venue]; });
@@ -226,7 +228,7 @@ function saveVenue_(v) {
 
 function lineup_(filter, from, to) {
   var people = RL.indexBy(rows_('People'), 'id'), events = RL.indexBy(rows_('Events'), 'id');
-  return rows_('Shifts').filter(function (s) { return s.date >= from && s.date <= to && s.status !== 'cancelled' && filter(s); })
+  return rows_('Shifts').filter(function (s) { return s.published && s.date >= from && s.date <= to && s.status !== 'cancelled' && filter(s); })
     .map(function (s) {
       var e = events[s.eventId];
       return { id: s.id, date: s.date, venue: s.venue, event: e ? e.name : '', location: e ? e.location : '', role: s.role, position: s.position, start: s.start, end: s.end,
@@ -296,6 +298,7 @@ function linkPage_(p) {
         var hidden = Object.keys(p).map(function (k) { return '<input type="hidden" name="' + esc_(k) + '" value="' + esc_(p[k]) + '">'; }).join('');
         return page_('What time did you finish?', RL.prettyDate(s.date) + ' · ' + s.venue + ' (scheduled ' + RL.prettyTime(s.end) + ')',
           '<form method="get" action="' + action + '">' + hidden + '<input name="t" type="time" required value="' + esc_(s.end) + '" style="font-size:22px;padding:10px;width:100%;box-sizing:border-box"><button style="margin-top:14px;width:100%;padding:14px;font-size:17px;font-weight:700;background:#e10600;color:#fff;border:0;border-radius:10px">Save</button></form>');
+      case 'confirmall': { var c = confirmMonth_(p.p, p.m); return page_('Locked in ✅', c ? 'Confirmed ' + c + ' set' + (c > 1 ? 's' : '') + ' for ' + monthLabel_(p.m) + '. See you there!' : 'Already confirmed — nothing left to do.'); }
       case 'take': { var t = takeCover_(p.r, p.p); return page_(t.ok ? "You're on 🙌" : 'Too slow!', t.msg); }
       case 'swapok': { var a = decideSwap_(p.r, true, 'admin (email)'); return page_('Done', a.msg); }
       case 'swapno': { var d = decideSwap_(p.r, false, 'admin (email)'); return page_('Done', d.msg); }

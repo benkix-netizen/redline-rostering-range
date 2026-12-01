@@ -118,7 +118,8 @@
     var month = deskWeek.slice(0, 7);
     var body = reqs + '<div class="week-bar"><h2>' + esc(RL.prettyDate(days[0])) + ' – ' + esc(RL.prettyDate(days[6])) + '</h2>' +
       '<button class="btn sm" data-wk="-7" aria-label="Previous week">‹ Prev</button><button class="btn sm" data-wk="0">This week</button><button class="btn sm" data-wk="7" aria-label="Next week">Next ›</button></div>' +
-      '<div class="row spread" style="margin-bottom:6px"><div class="chips">' + vchips + '</div><button class="btn sm" id="gen">Fill ' + esc(monthName(addMonths(month, 1)).split(' ')[0]) + ' from the weekly template</button></div>';
+      draftBanner(days) +
+      '<div class="row spread" style="margin-bottom:6px"><div class="chips">' + vchips + '</div><div class="row"><button class="btn sm" id="gen">Create a month from the template</button><button class="btn sm" id="auto">Auto-fill a draft month</button></div></div>';
     var any = false;
     days.forEach(function (iso) {
       var lanes = [];
@@ -147,6 +148,62 @@
     main.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { slotSheet(b.dataset.open, b.dataset.req); }; });
     main.querySelectorAll('[data-swap]').forEach(function (b) { b.onclick = function () { adm('admin.swapDecision', { reqId: b.dataset.swap, approve: !!b.dataset.ok }).then(function (r) { toast(r.msg || 'Done'); return reload(); }).catch(fail); }; });
     $('#gen', main).onclick = generateSheet;
+    $('#auto', main).onclick = function () { autofillSheet(); };
+    main.querySelectorAll('[data-pub]').forEach(function (b) { b.onclick = function () { publishSheet(b.dataset.pub); }; });
+    main.querySelectorAll('[data-autofill]').forEach(function (b) { b.onclick = function () { autofillSheet(b.dataset.autofill); }; });
+  }
+
+  /** Months with unpublished sets, in or after the week being viewed. */
+  function draftMonths() {
+    var m = {};
+    D.shifts.forEach(function (s) { if (!s.published && s.status !== 'cancelled') { var k = s.date.slice(0, 7); m[k] = m[k] || { total: 0, open: 0 }; m[k].total++; if (!s.personId) m[k].open++; } });
+    return m;
+  }
+  function draftBanner() {
+    var m = draftMonths();
+    return Object.keys(m).sort().map(function (k) {
+      return '<div class="banner row spread" style="border-left-color:var(--amber);background:rgba(255,181,71,.1)"><div><b>' + esc(monthName(k)) + ' is a draft</b> — ' + m[k].total + ' sets, ' + m[k].open + ' still open. DJs can’t see it and nobody is emailed until you publish.</div>' +
+        '<div class="row">' + (m[k].open ? '<button class="btn sm" data-autofill="' + k + '">Auto-fill</button>' : '') + '<button class="btn sm go" data-pub="' + k + '">Publish ' + esc(monthName(k).split(' ')[0]) + '</button></div></div>';
+    }).join('');
+  }
+
+  function autofillSheet(month) {
+    var dm = draftMonths(), months = Object.keys(dm).sort();
+    if (!months.length) return toast('No draft months — create one from the template first', true);
+    month = month || months[0];
+    var venues = D.venues.filter(function (v) { return v.active !== 'no'; });
+    openSheet('<h2>Auto-fill a draft</h2>' + (DEMO ? '<p class="small warn">Preview: the January answers here are made up so you can see it work.</p>' : '') + '<p class="muted">Fills the open draft sets in time order using the same rules as the picker: people who said yes (then maybe), an even spread of sets, reliability, on-time availability first, no clashes or tight travel. LKF’s Thursday double stays with one DJ. Sets nobody is free for stay open for you. Nothing is sent.</p>' +
+      '<div class="grid2" style="margin-top:12px"><label class="f">Month<select id="am">' + months.map(function (m) { return '<option value="' + m + '"' + (m === month ? ' selected' : '') + '>' + esc(monthName(m)) + ' (' + dm[m].open + ' open)</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Venue<select id="av"><option value="all">All venues</option>' + venues.map(function (v) { return '<option value="' + esc(v.code) + '">' + esc(v.name) + '</option>'; }).join('') + '</select></label></div>' +
+      '<button class="btn go" id="ago" style="margin-top:14px">Auto-fill</button><div id="ares"></div>', function (sh) {
+      $('#ago', sh).onclick = function () {
+        var m = $('#am', sh).value;
+        adm('admin.autofill', { month: m, venue: $('#av', sh).value }).then(function (r) {
+          var counts = {}; r.picks.forEach(function (p) { counts[p.name] = (counts[p.name] || 0) + 1; });
+          $('#ares', sh).innerHTML = '<div class="card" style="margin-top:14px"><p><b>Filled ' + r.filled + ' set' + (r.filled === 1 ? '' : 's') + '</b>' + (r.left ? ', ' + r.left + ' left open (nobody free said yes or maybe)' : '') + '.</p>' +
+            (r.filled ? '<p class="small muted">' + Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).map(function (n) { return esc(n) + ' ' + counts[n]; }).join(' · ') + '</p>' : '') +
+            '<p class="small muted">Still a draft. Check it over on the roster, change anything by tapping a set, then publish.</p></div>';
+          return api('admin.bootstrap', { key: deskKey }).then(function (b) { D = b; deskWeek = mondayOf(m + '-01'); });
+        }).then(function () { $('#ago', sh).textContent = 'Close and review'; $('#ago', sh).onclick = function () { closeSheet(); route_(); }; }).catch(fail);
+      };
+    });
+  }
+
+  function publishSheet(month) {
+    var sets = D.shifts.filter(function (s) { return !s.published && s.status !== 'cancelled' && s.date.slice(0, 7) === month; });
+    var per = {}; sets.forEach(function (s) { if (s.personId) per[s.personId] = (per[s.personId] || 0) + 1; });
+    var open = sets.filter(function (s) { return !s.personId; }).length;
+    var noEmail = Object.keys(per).filter(function (id) { var p = D.people.filter(function (x) { return x.id === id; })[0]; return p && !p.email; }).map(pname);
+    openSheet('<h2>Publish ' + esc(monthName(month)) + '</h2><p>' + sets.length + ' sets go live. Each DJ gets <b>one email</b> listing all their sets with a single “Confirm all” button.</p>' +
+      '<ul class="list card" style="margin-top:10px">' + Object.keys(per).sort(function (a, b) { return pname(a) < pname(b) ? -1 : 1; }).map(function (id) { return '<li class="row spread"><span>' + esc(pname(id)) + '</span><span class="muted">' + per[id] + ' set' + (per[id] > 1 ? 's' : '') + '</span></li>'; }).join('') + '</ul>' +
+      (open ? '<div class="banner" style="margin-top:12px">' + open + ' set' + (open > 1 ? 's are' : ' is') + ' still open. They’ll be published as open — you can fill them afterwards or send cover requests.</div>' : '') +
+      (noEmail.length ? '<p class="warn small">No email on file, so they won’t be told: ' + esc(noEmail.join(', ')) + '.</p>' : '') +
+      '<p class="small muted">After publishing, changes to these sets need a reason and email the people affected, like now.</p>' +
+      '<button class="btn go" id="pgo" style="margin-top:12px">Publish and email ' + Object.keys(per).length + ' people</button>', function (sh) {
+      $('#pgo', sh).onclick = function () {
+        adm('admin.publish', { month: month, venue: 'all' }).then(function (r) { closeSheet(); toast(monthName(month) + ' published — ' + r.emailed + ' people emailed'); return reload(); }).catch(fail);
+      };
+    });
   }
 
   function lane(title, sub, sets) {
@@ -166,7 +223,8 @@
         }
         var st = s.status === 'confirmed' ? '<span class="good">✓ confirmed</span>' : s.status === 'assigned' ? 'not confirmed' : s.status === 'cover' ? '' : s.status === 'cancelled' ? 'cancelled' : '';
         if (s.actualEnd) st += (st ? '<br>' : '') + 'finished ' + esc(RL.prettyTime(s.actualEnd));
-        return '<button class="set ' + esc(s.status) + '" style="--h:' + h.toFixed(2) + '" data-open="' + s.id + '"><span class="t">' + esc(RL.prettyTime(s.start)) + '<br>' + esc(RL.prettyTime(s.end)) + '</span>' +
+        if (!s.published) st = '<span class="pill amber">draft</span>' + (s.personId ? '' : '');
+        return '<button class="set ' + esc(s.status) + (s.published ? '' : ' draft') + '" style="--h:' + h.toFixed(2) + '" data-open="' + s.id + '"><span class="t">' + esc(RL.prettyTime(s.start)) + '<br>' + esc(RL.prettyTime(s.end)) + '</span>' +
           '<span class="who">' + esc(who) + '<span class="pos">' + esc(s.position) + (s.notes ? ' · ' + esc(s.notes) : '') + '</span></span><span class="st">' + st + (flags.length ? '<br>' + flags.join('<br>') : '') + '</span></button>';
       }).join('') + '</div></div>';
   }
@@ -194,10 +252,10 @@
       (r.good.length ? r.good.map(cand).join('') : '<p class="muted">Nobody free and allowed here — check the list below or send a cover request.</p>') +
       (r.other.length ? '<details style="margin-top:10px"><summary class="muted small">Show ' + r.other.length + ' more (blocked, booked or said no)</summary>' + r.other.map(cand).join('') + '</details>' : '') +
       '<div id="why"></div><label class="f" style="margin-top:12px">Note (optional)<input id="note" placeholder="e.g. sick, venue asked, split set"></label>' +
-      '<label class="row small" style="margin-top:10px"><input type="checkbox" id="notify" checked> Email the people affected</label>' +
+      (s.published ? '<label class="row small" style="margin-top:10px"><input type="checkbox" id="notify" checked> Email the people affected</label>' : '<p class="small warn" style="margin-top:10px">Draft — change freely. Nobody is emailed and nothing is logged until you publish.</p>') +
       '<div class="row" style="margin-top:14px"><button class="btn go" id="save" disabled>Save change</button>' +
       (s.personId ? '<button class="btn" id="off">Take ' + esc(cur) + ' off</button>' : '') +
-      (s.personId || s.status === 'open' || s.status === 'cover' ? '<button class="btn" id="cover">Send cover request</button>' : '') + '</div>' +
+      (s.published && (s.personId || s.status === 'open' || s.status === 'cover') ? '<button class="btn" id="cover">Send cover request</button>' : '') + '</div>' +
       '<details style="margin-top:18px"><summary class="muted">Times, finish time, remove slot</summary><div class="stack" style="margin-top:10px">' +
       '<div class="grid3"><label class="f">Start<input id="st" type="time" value="' + esc(s.start) + '"></label><label class="f">End<input id="en" type="time" value="' + esc(s.end) + '"></label><label class="f">Position<input id="po" value="' + esc(s.position) + '"></label></div>' +
       '<button class="btn sm" id="edit">Save times</button>' +
@@ -206,7 +264,7 @@
 
     openSheet(html, function (sh) {
       var pick = null, reason = req ? 'dropped' : null;
-      var needReason = function () { return !!s.personId; };
+      var needReason = function () { return !!s.personId && !!s.published; };
       var refresh = function () {
         $('#save', sh).disabled = !pick || (needReason() && !reason);
         $('#why', sh).innerHTML = needReason() && pick ? reasonChips(cur) : '';
@@ -221,17 +279,18 @@
       refresh();
       var after = function (msg) { return function (res) { closeSheet(); toast(msg(res)); if (req) adm('admin.closeRequest', { reqId: req.id }).catch(function () {}); return reload(); }; };
       $('#save', sh).onclick = function () {
-        adm('admin.assign', { shiftId: s.id, personId: pick, reason: reason, note: $('#note', sh).value, notify: $('#notify', sh).checked })
-          .then(after(function () { return pname(pick) + ' is on'; })).catch(fail);
+        adm('admin.assign', { shiftId: s.id, personId: pick, reason: reason, note: $('#note', sh).value, notify: $('#notify', sh) ? $('#notify', sh).checked : false })
+          .then(after(function () { return pname(pick) + ' is on' + (s.published ? '' : ' (draft)'); })).catch(fail);
       };
       if ($('#off', sh)) $('#off', sh).onclick = function () {
+        if (!s.published) { adm('admin.assign', { shiftId: s.id, personId: '' }).then(after(function () { return 'Slot is open (draft)'; })).catch(fail); return; }
         $('#why', sh).innerHTML = reasonChips(cur) + '<button class="btn go" id="offgo" style="margin-top:10px">Take ' + esc(cur) + ' off</button>'; bindOff();
       };
       function bindOff() {
         sh.querySelectorAll('#reasons [data-r]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.r === reason)); b.onclick = function () { reason = b.dataset.r; sh.querySelectorAll('#reasons [data-r]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); }); }; });
         $('#offgo', sh).onclick = function () {
           if (!reason) return toast('Pick a reason first', true);
-          adm('admin.assign', { shiftId: s.id, personId: '', reason: reason, note: $('#note', sh).value, notify: $('#notify', sh).checked }).then(after(function () { return 'Slot is open'; })).catch(fail);
+          adm('admin.assign', { shiftId: s.id, personId: '', reason: reason, note: $('#note', sh).value, notify: $('#notify', sh) ? $('#notify', sh).checked : false }).then(after(function () { return 'Slot is open'; })).catch(fail);
         };
       }
       if ($('#cover', sh)) $('#cover', sh).onclick = function () {
@@ -250,6 +309,7 @@
       $('#setEnd', sh).onclick = function () { adm('admin.setEnd', { shiftId: s.id, actualEnd: $('#ae', sh).value }).then(after(function () { return 'Finish time saved'; })).catch(fail); };
       $('#cancel', sh).onclick = function () {
         var box = document.createElement('div'); box.className = 'stack';
+        if (!s.published) { adm('admin.cancelShift', { shiftId: s.id }).then(after(function () { return 'Slot removed'; })).catch(fail); return; }
         box.innerHTML = '<p class="small muted">Why is this slot being removed?</p><div class="chips">' + ['venue cancelled', 'venue change', 'my call', 'booking fix'].map(function (r) { return '<button class="chip" data-cr="' + r + '">' + r + '</button>'; }).join('') + '</div>';
         this.replaceWith(box);
         box.querySelectorAll('[data-cr]').forEach(function (b) { b.onclick = function () {
@@ -263,11 +323,11 @@
     var m0 = D.now.date.slice(0, 7);
     var months = [m0, addMonths(m0, 1), addMonths(m0, 2)];
     var venues = D.venues.filter(function (v) { return v.code !== 'EVENTS' && v.active !== 'no'; });
-    openSheet('<h2>Fill a month from the weekly template</h2><p class="muted">Creates the empty sets for every regular night. Sets that already exist and closed nights are skipped.</p>' +
+    openSheet('<h2>Create a month from the template</h2><p class="muted">Creates the empty sets for every regular night as a draft. Sets that already exist and closed nights are skipped. Then auto-fill it, check it over and publish.</p>' +
       '<div class="grid2" style="margin-top:12px"><label class="f">Venue<select id="gv">' + venues.map(function (v) { return '<option value="' + esc(v.code) + '">' + esc(v.name) + '</option>'; }).join('') + '</select></label>' +
       '<label class="f">Month<select id="gm">' + months.map(function (m, i) { return '<option value="' + m + '"' + (i === 1 ? ' selected' : '') + '>' + monthName(m) + '</option>'; }).join('') + '</select></label></div>' +
       '<button class="btn go" id="ggo" style="margin-top:14px">Create the empty sets</button>', function (sh) {
-      $('#ggo', sh).onclick = function () { adm('admin.generate', { venue: $('#gv', sh).value, month: $('#gm', sh).value }).then(function (r) { closeSheet(); toast(r.added + ' empty sets added'); return reload(); }).catch(fail); };
+      $('#ggo', sh).onclick = function () { var m = $('#gm', sh).value; adm('admin.generate', { venue: $('#gv', sh).value, month: m }).then(function (r) { closeSheet(); toast(r.added + ' draft sets created'); deskWeek = mondayOf(m + '-01'); return reload(); }).catch(fail); };
     });
   }
 

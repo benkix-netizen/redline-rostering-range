@@ -35,7 +35,8 @@ function assign_(shiftId, personId, reason, note, by, notify) {
     if (!s) throw new Error('Slot not found');
     var from = s.personId || '';
     if (from === (personId || '')) return { shift: strip_(s), unchanged: true };
-    if (from && !reason) throw new Error('Pick a reason for the change');
+    var draft = !s.published;
+    if (from && !reason && !draft) throw new Error('Pick a reason for the change');
     if (personId) {
       var p = find_('People', 'id', personId);
       var block = RL.blockReason(p, s, { access: rows_('Access'), eventsById: RL.indexBy(rows_('Events'), 'id') });
@@ -47,7 +48,10 @@ function assign_(shiftId, personId, reason, note, by, notify) {
     if (from && personId && RL.norm(reason) !== 'booking fix') s.notes = 'Covering for ' + personName_(from);
     else if (!personId) s.notes = '';
     s.updatedAt = now_().iso;
+    if (draft) { if (!personId || RL.norm(reason) === 'booking fix') s.notes = ''; else if (s.notes && /^Covering for/.test(s.notes)) s.notes = ''; }
     update_('Shifts', s);
+    // Drafts are yours to shuffle: nobody is emailed and nothing is logged until you publish.
+    if (draft) return { shift: strip_(s), draft: true };
     var action = !from ? 'assign' : !personId ? 'remove' : 'replace';
     var log = logChange_({ shift: s, fromId: from, toId: personId, action: action, reason: reason || 'new booking', note: note, by: by });
     if (notify !== false) {
@@ -80,10 +84,11 @@ function saveShift_(o, by) {
 
 function cancelShift_(shiftId, reason, note, by) {
   var s = find_('Shifts', 'id', shiftId); if (!s) throw new Error('Slot not found');
-  if (!reason) throw new Error('Pick a reason');
+  if (!reason && s.published) throw new Error('Pick a reason');
   var who = s.personId;
   s.status = 'cancelled'; s.updatedAt = now_().iso;
   update_('Shifts', s);
+  if (!s.published) return strip_(s);
   logChange_({ shift: s, fromId: who, action: 'cancel slot', reason: reason, note: note, by: by });
   if (who) mailRemoved_(s, who, reason);
   return strip_(s);
@@ -114,6 +119,7 @@ function saveEvent_(ev, slots, by) {
 /** Mark a slot as needing cover and email everyone who could take it. */
 function requestCover_(shiftId, reason, note, by) {
   var s = find_('Shifts', 'id', shiftId); if (!s) throw new Error('Slot not found');
+  if (!s.published) throw new Error('This set is still a draft — publish it first, or just pick someone.');
   var from = s.personId;
   if (from) logChange_({ shift: s, fromId: from, action: 'drop', reason: reason || 'dropped', note: note, by: by });
   s.personId = ''; s.status = 'cover'; s.notes = from ? 'Cover needed for ' + personName_(from) : 'Cover needed'; s.updatedAt = now_().iso;
@@ -198,4 +204,49 @@ function confirm_(shiftId, personId) {
   if (!s || s.personId !== personId) return { ok: false, msg: "This set isn't yours any more — check your page for your current sets." };
   s.status = 'confirmed'; s.confirmedAt = now_().iso; update_('Shifts', s);
   return { ok: true, msg: 'Confirmed: ' + s.venue + ' ' + RL.prettyDate(s.date) + ', ' + RL.prettyTime(s.start) + '–' + RL.prettyTime(s.end) + '.' };
+}
+
+// ------------------------------------------------------------------ draft -> publish
+
+function inScope_(s, month, venue) {
+  return String(s.date).slice(0, 7) === month && (!venue || venue === 'all' || s.venue === venue) && s.status !== 'cancelled';
+}
+
+/** Publish every draft set in a month (one venue or all): one email per DJ with all their sets. */
+function publish_(month, venue, by) {
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var n = now_(), drafts = rows_('Shifts').filter(function (s) { return !s.published && inScope_(s, month, venue); });
+    if (!drafts.length) return { published: 0, emailed: 0, open: 0 };
+    var per = {};
+    drafts.forEach(function (s) {
+      s.published = n.iso; s.updatedAt = n.iso; update_('Shifts', s);
+      if (s.personId) (per[s.personId] = per[s.personId] || []).push(s);
+    });
+    var emailed = 0;
+    Object.keys(per).forEach(function (pid) { if (mailPublished_(pid, per[pid], month)) emailed++; });
+    var open = drafts.filter(function (s) { return !s.personId; }).length;
+    logChange_({ action: 'publish', reason: 'new booking', note: monthLabel_(month) + (venue && venue !== 'all' ? ' ' + venue : '') + ': ' + drafts.length + ' sets published, ' + emailed + ' people emailed' + (open ? ', ' + open + ' still open' : ''), by: by });
+    return { published: drafts.length, emailed: emailed, open: open, people: Object.keys(per).map(personName_) };
+  } finally { lock.releaseLock(); }
+}
+
+/** Fill the open draft sets of a month from availability. Nothing is sent. */
+function autofill_(month, venue) {
+  var c = ctx_();
+  var ids = c.shifts.filter(function (s) { return !s.published && !s.personId && inScope_(s, month, venue); }).map(function (s) { return s.id; });
+  var res = RL.autofill(ids, c);
+  var n = now_().iso;
+  res.picks.forEach(function (pk) { var s = find_('Shifts', 'id', pk.shiftId); s.personId = pk.personId; s.status = 'assigned'; s.updatedAt = n; update_('Shifts', s); });
+  return { filled: res.picks.length, left: res.left.length, picks: res.picks, leftIds: res.left };
+}
+
+function monthLabel_(m) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 1)).toLocaleString('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' }); }
+
+function confirmMonth_(personId, month) {
+  var n = now_(), count = 0;
+  rows_('Shifts').forEach(function (s) {
+    if (s.personId === personId && s.published && String(s.date).slice(0, 7) === month && s.status === 'assigned') { s.status = 'confirmed'; s.confirmedAt = n.iso; update_('Shifts', s); count++; }
+  });
+  return count;
 }

@@ -10,7 +10,7 @@ function tick() {
   var n = now_();
   var all = rows_('Shifts');
   all.forEach(function (s) {
-    if (!s.personId || s.status === 'cancelled' || s.status === 'open') return;
+    if (!s.published || !s.personId || s.status === 'cancelled' || s.status === 'open') return;
     var end = RL.window(s)[1];
     // Back-to-back sets (the Thursday double): only ask once, after the last one.
     if (nextSetOf_(s, all)) return;
@@ -29,7 +29,7 @@ function daily() {
   var shifts = rows_('Shifts');
   // Reminders for tomorrow.
   shifts.forEach(function (s) {
-    if (s.date === tomorrow && s.personId && s.status !== 'cancelled' && !s.remindedAt) {
+    if (s.published && s.date === tomorrow && s.personId && s.status !== 'cancelled' && !s.remindedAt) {
       if (mailReminder_(s)) { s.remindedAt = n.iso; update_('Shifts', s); }
     }
   });
@@ -45,13 +45,15 @@ function daily() {
 
 function digest_(n, shifts) {
   var soon = RL.dayNum(n.date) + 3, fortnight = RL.dayNum(n.date) + 14;
-  var unconf = shifts.filter(function (s) { return s.personId && s.status === 'assigned' && RL.dayNum(s.date) <= soon && s.date >= n.date; });
-  var open = shifts.filter(function (s) { return (s.status === 'open' || s.status === 'cover') && RL.dayNum(s.date) <= fortnight && s.date >= n.date; });
+  var unconf = shifts.filter(function (s) { return s.published && s.personId && s.status === 'assigned' && RL.dayNum(s.date) <= soon && s.date >= n.date; });
+  var open = shifts.filter(function (s) { return s.published && (s.status === 'open' || s.status === 'cover') && RL.dayNum(s.date) <= fortnight && s.date >= n.date; });
+  var drafts = shifts.filter(function (s) { return !s.published && s.status !== 'cancelled' && RL.dayNum(s.date) <= fortnight && s.date >= n.date; });
   var pending = rows_('People').filter(function (p) { return p.status === 'pending'; });
   var reqs = rows_('Requests').filter(function (r) { return r.status === 'open'; });
-  if (!unconf.length && !open.length && !pending.length && !reqs.length) return;
+  if (!unconf.length && !open.length && !pending.length && !reqs.length && !drafts.length) return;
   var li = function (s) { return '<li>' + RL.prettyDate(s.date) + ' · ' + esc_(s.venue) + ' · ' + esc_(slotLabel_(s)) + (s.personId ? ' — <b>' + esc_(personName_(s.personId)) + '</b>' : '') + '</li>'; };
   mailAdmin_('Roster digest ' + RL.prettyDate(n.date),
+    (drafts.length ? '<h3>Not published yet (next 14 days)</h3><p>' + drafts.length + ' draft sets — DJs can\'t see these until you publish.</p>' : '') +
     (open.length ? '<h3>Empty or needing cover (next 14 days)</h3><ul>' + open.map(li).join('') + '</ul>' : '') +
     (unconf.length ? '<h3>Not confirmed yet (next 3 days)</h3><ul>' + unconf.map(li).join('') + '</ul>' : '') +
     (reqs.length ? '<h3>Waiting on you</h3><ul>' + reqs.map(function (r) { return '<li>' + esc_(r.type) + ' — ' + esc_(personName_(r.fromId)) + '</li>'; }).join('') + '</ul>' : '') +

@@ -106,3 +106,17 @@ function mailReminder_(s) {
     '<p>Reminder, ' + esc_(p.name) + ", you're on tomorrow:</p>" + whenWhere_(s) +
     (unconf ? button_(link_('confirm', { s: s.id, p: p.id }), '✅ Confirm') + button_(link_('decline', { s: s.id, p: p.id }), "❌ Can't make it", '#444') : '<p>✅ Already confirmed — see you there.</p>'));
 }
+
+function mailPublished_(personId, sets, month) {
+  var p = find_('People', 'id', personId); if (!p || !p.email) return false;
+  sets = sets.slice().sort(function (a, b) { return RL.window(a)[0] - RL.window(b)[0]; });
+  var rows = sets.map(function (s) {
+    var ev = s.eventId ? find_('Events', 'id', s.eventId) : null, v = find_('Venues', 'code', s.venue);
+    return '<tr><td style="padding:6px 14px 6px 0;white-space:nowrap"><b>' + RL.prettyDate(s.date) + '</b></td><td style="padding:6px 14px 6px 0;white-space:nowrap">' + RL.prettyTime(s.start) + '–' + RL.prettyTime(s.end) +
+      '</td><td style="padding:6px 0">' + esc_(ev ? ev.name + ' @ ' + ev.location : (v ? v.name : s.venue)) + ' · ' + esc_(s.position) + '</td></tr>';
+  }).join('');
+  return send_(p.email, 'Your ' + monthLabel_(month) + ' sets (' + sets.length + ')',
+    '<p>Hey ' + esc_(p.name) + ', the ' + monthLabel_(month) + ' roster is out. You\'re on:</p><table style="border-collapse:collapse;font-size:15px">' + rows + '</table>' +
+    '<p>All good? One tap confirms them all.</p>' + button_(link_('confirmall', { p: p.id, m: month }), '✅ Confirm all ' + sets.length) +
+    '<p>Can\'t do one of them? Open <a href="' + profileUrl_(p) + '">your roster page</a> and tap “Can\'t make it” or “Ask to swap” on that set.</p>');
+}

@@ -27,12 +27,14 @@ var Demo = (function () {
     var s = by('id', shiftId, D.shifts); if (!s) throw new Error('Slot not found');
     var from = s.personId || '';
     if (from === (pid || '')) return { shift: s, unchanged: true };
-    if (from && !reason) throw new Error('Pick a reason for the change');
+    var draft = !s.published;
+    if (from && !reason && !draft) throw new Error('Pick a reason for the change');
     if (pid) {
       var block = RL.blockReason(by('id', pid, D.people), s, { access: D.access, eventsById: RL.indexBy(D.events, 'id') });
       if (block && !/^override/i.test(note || '')) throw new Error(name(pid) + ': ' + block + '. Add "override" to the note to book anyway.');
     }
     s.personId = pid || ''; s.status = pid ? 'assigned' : 'open'; s.confirmedAt = '';
+    if (draft) return { shift: s, draft: true };
     if (from && pid && reason !== 'booking fix') s.notes = 'Covering for ' + name(from); else if (!pid) s.notes = '';
     var l = log({ shift: s, fromId: from, toId: pid, action: !from ? 'assign' : !pid ? 'remove' : 'replace', reason: reason || 'new booking', note: note });
     if (notify !== false) { if (pid) mail(name(pid), 'booking'); if (from) mail(name(from), 'removed'); }
@@ -53,7 +55,7 @@ var Demo = (function () {
       var before = s.start + '–' + s.end; Object.assign(s, o); log({ shift: s, fromId: s.personId, toId: s.personId, action: 'edit', reason: o.reason || 'booking fix', note: 'was ' + before });
       return { shift: s };
     },
-    'admin.cancelShift': function (b) { var s = by('id', b.shiftId, D.shifts); if (!b.reason) throw new Error('Pick a reason'); s.status = 'cancelled'; log({ shift: s, fromId: s.personId, action: 'cancel slot', reason: b.reason, note: b.note }); return { shift: s }; },
+    'admin.cancelShift': function (b) { var s = by('id', b.shiftId, D.shifts); if (!b.reason && s.published) throw new Error('Pick a reason'); s.status = 'cancelled'; log({ shift: s, fromId: s.personId, action: 'cancel slot', reason: b.reason, note: b.note }); return { shift: s }; },
     'admin.generate': function (b) {
       var made = RL.generateMonth(b.venue, b.month, D.slots, D.shifts, function () { return id('S'); }, D.closures);
       D.shifts = D.shifts.concat(made); if (made.length) log({ action: 'generate month', reason: 'new booking', note: b.venue + ' ' + b.month + ': ' + made.length + ' empty slots' });
@@ -64,8 +66,24 @@ var Demo = (function () {
       (b.slots || []).forEach(function (sl) { var s = { id: id('S'), date: sl.date || e.date, venue: 'EVENTS', eventId: e.id, role: sl.role || 'DJ', position: sl.position || 'DJ', start: sl.start, end: sl.end, personId: '', status: 'open', notes: '' }; D.shifts.push(s); log({ shift: s, action: 'add slot', reason: 'new booking' }); });
       return { event: e };
     },
+    'admin.publish': function (b) {
+      var drafts = D.shifts.filter(function (s) { return !s.published && s.date.slice(0, 7) === b.month && (!b.venue || b.venue === 'all' || s.venue === b.venue) && s.status !== 'cancelled'; });
+      var per = {}; drafts.forEach(function (s) { s.published = NOW.iso; if (s.personId) per[s.personId] = 1; });
+      Object.keys(per).forEach(function (pid) { mail(name(pid), 'month sets'); });
+      var open = drafts.filter(function (s) { return !s.personId; }).length;
+      if (drafts.length) log({ action: 'publish', reason: 'new booking', note: b.month + ': ' + drafts.length + ' sets published, ' + Object.keys(per).length + ' people emailed' + (open ? ', ' + open + ' still open' : '') });
+      return { published: drafts.length, emailed: Object.keys(per).length, open: open, people: Object.keys(per).map(name) };
+    },
+    'admin.autofill': function (b) {
+      var ids = D.shifts.filter(function (s) { return !s.published && !s.personId && s.status !== 'cancelled' && s.date.slice(0, 7) === b.month && (!b.venue || b.venue === 'all' || s.venue === b.venue); }).map(function (s) { return s.id; });
+      var c = ctx(); c.slots = D.slots;
+      var res = RL.autofill(ids, c);
+      res.picks.forEach(function (pk) { var s = by('id', pk.shiftId, D.shifts); s.personId = pk.personId; s.status = 'assigned'; });
+      return { filled: res.picks.length, left: res.left.length, picks: res.picks, leftIds: res.left };
+    },
     'admin.cover': function (b) {
       var s = by('id', b.shiftId, D.shifts), from = s.personId;
+      if (!s.published) throw new Error('This set is still a draft — publish it first, or just pick someone.');
       if (from) log({ shift: s, fromId: from, action: 'drop', reason: b.reason || 'dropped', note: b.note });
       s.personId = ''; s.status = 'cover'; s.notes = from ? 'Cover needed for ' + name(from) : 'Cover needed';
       var c = RL.rank(s, ctx()).good.filter(function (x) { return x.personId !== from && x.answer !== 'no'; });
@@ -90,9 +108,9 @@ var Demo = (function () {
     'admin.mailTest': function () { return { sent: false }; },
 
     'me.get': function (b, p) {
-      var mine = D.shifts.filter(function (s) { return s.personId === p.id && s.date >= '2026-11-30' && s.status !== 'cancelled'; });
+      var mine = D.shifts.filter(function (s) { return s.published && s.personId === p.id && s.date >= '2026-11-30' && s.status !== 'cancelled'; });
       var nights = {}; mine.forEach(function (s) { nights[s.date + '|' + s.venue + '|' + s.eventId] = 1; });
-      var team = D.shifts.filter(function (s) { return nights[s.date + '|' + s.venue + '|' + s.eventId]; }).map(function (s) { return Object.assign({}, s, { name: name(s.personId) }); });
+      var team = D.shifts.filter(function (s) { return s.published && nights[s.date + '|' + s.venue + '|' + s.eventId]; }).map(function (s) { return Object.assign({}, s, { name: name(s.personId) }); });
       var acc = D.access.filter(function (a) { return a.personId === p.id && a.allowed !== 'no' && D.venues.some(function (v) { return v.code === a.venue && v.active !== 'no'; }); });
       var vs = {}; acc.forEach(function (a) { vs[a.venue] = 1; });
       return { person: p, shifts: mine, team: team, venues: D.venues.filter(function (v) { return vs[v.code]; }), access: acc,
@@ -122,12 +140,12 @@ var Demo = (function () {
     },
     'public.roster': function (b) {
       return { venues: D.venues.map(function (v) { return { code: v.code, name: v.name }; }),
-        lineup: D.shifts.filter(function (s) { return s.personId && s.status !== 'cancelled' && s.date >= NOW.date && (!b.venue || s.venue === b.venue); })
+        lineup: D.shifts.filter(function (s) { return s.published && s.personId && s.status !== 'cancelled' && s.date >= NOW.date && (!b.venue || s.venue === b.venue); })
           .map(function (s) { var e = by('id', s.eventId, D.events); return Object.assign({}, s, { name: name(s.personId), event: e ? e.name : '', location: e ? e.location : '' }); }) };
     },
     'client.get': function (b) {
       var v = D.venues.filter(function (x) { return x.clientCode === b.code; })[0]; if (!v) throw new Error('This link is not valid');
-      return { venue: v, lineup: D.shifts.filter(function (s) { return s.venue === v.code && s.date >= NOW.date && s.status !== 'cancelled'; }).map(function (s) { return Object.assign({}, s, { name: name(s.personId), confirmed: s.status === 'confirmed' }); }) };
+      return { venue: v, lineup: D.shifts.filter(function (s) { return s.published && s.venue === v.code && s.date >= NOW.date && s.status !== 'cancelled'; }).map(function (s) { return Object.assign({}, s, { name: name(s.personId), confirmed: s.status === 'confirmed' }); }) };
     },
     'client.request': function () { return { sent: true }; }
   };

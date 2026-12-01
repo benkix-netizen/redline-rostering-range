@@ -339,12 +339,67 @@ var RL = (function () {
     return out;
   }
 
+  // ---------------------------------------------------------------- auto-fill
+
+  /**
+   * Fill open slots with the best available person, in time order, so each
+   * pick counts toward fairness for the next. Only people who said yes or
+   * maybe are used; everything else is left open for you. Slots marked
+   * keepSameDj (LKF's Thursday Set 2) go to whoever has the slot before, if
+   * they're free for it too.
+   * Returns { picks: [{ shiftId, personId, name }], left: [shiftId] }.
+   */
+  function autofill(targetIds, ctx) {
+    var shifts = (ctx.shifts || []).map(function (s) { return Object.assign({}, s); });
+    var byId = indexBy(shifts, 'id');
+    var c2 = Object.assign({}, ctx, { shifts: shifts });
+    var tmplFor = function (s) {
+      return (ctx.slots || []).filter(function (t) { return t.venue === s.venue && norm(t.weekday) === norm(weekday(s.date)) && norm(t.position) === norm(s.position); })[0];
+    };
+    var touching = function (s, dir) { // the slot right before (-1) or after (+1) at the same place
+      var w = window_(s);
+      return shifts.filter(function (o) {
+        return o.id !== s.id && o.venue === s.venue && o.date === s.date && o.eventId === s.eventId && norm(o.status) !== 'cancelled' && (dir < 0 ? window_(o)[1] === w[0] : window_(o)[0] === w[1]);
+      })[0];
+    };
+    var targets = targetIds.map(function (id) { return byId[id]; }).filter(Boolean).sort(function (a, b) { return window_(a)[0] - window_(b)[0]; });
+    var picks = [], left = [];
+    targets.forEach(function (s) {
+      var pick = null;
+      var t = tmplFor(s), prev = touching(s, -1);
+      if (t && norm(t.keepSameDj) === 'yes' && prev && prev.personId) {
+        var a = availability(prev.personId, s, ctx.avail);
+        var clash = conflicts(prev.personId, s, shifts, indexBy(ctx.venues, 'code'), indexBy(ctx.events, 'id')).some(function (c) { return c.type === 'clash'; });
+        if ((a === 'yes' || a === 'maybe') && !clash) pick = prev.personId;
+      }
+      if (!pick) {
+        var next = touching(s, 1), nextT = next ? tmplFor(next) : null;
+        var good = rank(s, c2).good.filter(function (c) { return c.answer === 'yes' || c.answer === 'maybe'; });
+        // Prefer a different DJ to the one either side, unless they're the only one free.
+        var nb = [prev, touching(s, 1)].filter(Boolean).map(function (o) { return o.personId; });
+        good.forEach(function (c) { if (nb.indexOf(c.personId) >= 0) c.score -= 40; });
+        good.sort(function (a, b) { return b.score - a.score || a.load - b.load; });
+        if (next && !next.personId && nextT && norm(nextT.keepSameDj) === 'yes') {
+          good.forEach(function (c) { if (availability(c.personId, next, ctx.avail) === 'yes') c.score += 20; });
+          good.sort(function (a, b) { return b.score - a.score || a.load - b.load; });
+        }
+        if (good.length) pick = good[0].personId;
+      }
+      if (pick) {
+        s.personId = pick; s.status = 'assigned';
+        var p = (ctx.people || []).filter(function (x) { return x.id === pick; })[0];
+        picks.push({ shiftId: s.id, personId: pick, name: p ? p.name : pick });
+      } else left.push(s.id);
+    });
+    return { picks: picks, left: left };
+  }
+
   return {
     norm: norm, roleGroup: roleGroup, splitList: splitList, toMin: toMin, fmtMin: fmtMin, prettyTime: prettyTime,
     dayNum: dayNum, isoFromDayNum: isoFromDayNum, weekday: weekday, prettyDate: prettyDate,
     window: window_, hours: hours, overlaps: overlaps, indexBy: indexBy,
     blockReason: blockReason, availability: availability, conflicts: conflicts,
-    reliability: reliability, noticeHours: noticeHours, stampMin: stampMin, availDeadline: availDeadline, punctuality: punctuality, expectedFor: expectedFor, recentMonths: recentMonths, rank: rank, generateMonth: generateMonth, hoursReport: hoursReport,
+    reliability: reliability, noticeHours: noticeHours, stampMin: stampMin, availDeadline: availDeadline, punctuality: punctuality, expectedFor: expectedFor, recentMonths: recentMonths, rank: rank, autofill: autofill, generateMonth: generateMonth, hoursReport: hoursReport,
     FAULT_REASONS: ['dropped', 'no-show', 'late', 'unapproved swap', 'left early'],
     NO_FAULT_REASONS: ['venue change', 'venue cancelled', 'my call', 'approved swap', 'booking fix', 'cover arranged', 'new booking']
   };

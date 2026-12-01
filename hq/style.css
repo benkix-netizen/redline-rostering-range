@@ -136,3 +136,6 @@ details > summary::-webkit-details-marker { display: none; }
 .demo-nav span { color: var(--amber); white-space: nowrap; margin-right: 4px; }
 .demo-nav a { white-space: nowrap; padding: 6px 10px; border-radius: 8px; text-decoration: none; color: var(--text); }
 .demo-nav a:hover { background: var(--panel2); }
+.set.draft { border-left-style: dashed; }
+.set.draft.open { border-left-color: var(--amber); background: repeating-linear-gradient(-45deg, var(--panel2) 0 8px, #312a22 8px 16px); }
+.set.draft.open .who { color: var(--amber); }

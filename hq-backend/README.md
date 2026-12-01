@@ -28,6 +28,13 @@ The new roster system: one Google Sheet ("REDLINE Roster HQ") as the source of t
 6. **Run `importAvailability`** to copy December's answers from the LKF, NEO and Discovery sheets.
 7. Emails start in **test mode**: every email goes to you only, marked [TEST]. When you're happy, Project settings → Script properties → set `MAIL_MODE` to `live`.
 
+## The monthly routine
+
+1. **Create a month from the template** (Roster tab) for each venue. It arrives as a **draft**: DJs and clients can't see it, nobody is emailed, nothing is logged.
+2. Availability closes on the 25th. Hit **Auto-fill** on the draft banner. It fills every open set from yes/maybe answers, spreads sets evenly, prefers reliable and on-time people, avoids clashes and tight travel, and keeps LKF's Thursday double with one DJ (`keepSameDj` in the Slots tab). Anything nobody is free for stays open.
+3. Check it over and change anything by tapping a set — no reasons needed while it's a draft.
+4. **Publish**. Each DJ gets one email listing all their sets with a single "Confirm all" button. From then on, changes need a reason and email the people affected.
+
 ## Rules built in
 
 - Every change needs a reason. Red reasons (dropped, no-show, late, unapproved swap, left early) count against the DJ taken off; the rest don't.
