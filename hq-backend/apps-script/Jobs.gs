@@ -65,7 +65,8 @@ function nudgeAvailability_(month, force) {
   var answered = {};
   rows_('Availability').forEach(function (a) { if (String(a.date).slice(0, 7) === month) answered[a.personId] = 1; });
   var regular = {};
-  rows_('Access').forEach(function (x) { if (x.venue !== 'EVENTS' && RL.norm(x.allowed) !== 'no') regular[x.personId] = 1; });
+  var live = {}; rows_('Venues').forEach(function (v) { if (RL.norm(v.active) !== 'no') live[v.code] = 1; });
+  rows_('Access').forEach(function (x) { if (x.venue !== 'EVENTS' && live[x.venue] && RL.norm(x.allowed) !== 'no') regular[x.personId] = 1; });
   var sent = 0, label = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1, 1)).toLocaleString('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   rows_('People').forEach(function (p) {
     if (p.status !== 'active' || !regular[p.id] || answered[p.id] || !p.email) return;

@@ -87,7 +87,8 @@ function meRoute_(a, b, p) {
     var nights = {}; mine.forEach(function (s) { nights[s.date + '|' + s.venue + '|' + s.eventId] = 1; });
     var team = rows_('Shifts').filter(function (s) { return nights[s.date + '|' + s.venue + '|' + s.eventId] && s.status !== 'cancelled'; })
       .map(function (s) { return { id: s.id, date: s.date, venue: s.venue, eventId: s.eventId, position: s.position, start: s.start, end: s.end, name: personName_(s.personId) }; });
-    var myVenues = rows_('Access').filter(function (x) { return x.personId === p.id && RL.norm(x.allowed) !== 'no'; });
+    var liveVenue = {}; rows_('Venues').forEach(function (v) { if (RL.norm(v.active) !== 'no') liveVenue[v.code] = 1; });
+    var myVenues = rows_('Access').filter(function (x) { return x.personId === p.id && RL.norm(x.allowed) !== 'no' && liveVenue[x.venue]; });
     var vset = {}; myVenues.forEach(function (x) { vset[x.venue] = 1; });
     // Availability is asked for this month (remaining nights) and next month.
     var m0 = today.slice(0, 7), d = new Date(Date.UTC(+m0.slice(0, 4), +m0.slice(5, 7), 1)), m1 = d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2);
@@ -96,7 +97,7 @@ function meRoute_(a, b, p) {
     return {
       person: { id: p.id, name: p.name, realName: p.realName, email: p.email, phone: p.phone, instagram: p.instagram, genres: p.genres, roles: p.roles, status: p.status },
       shifts: mine.map(strip_), team: team, venues: rows_('Venues').filter(function (v) { return vset[v.code]; }).map(function (v) { return { code: v.code, name: v.name }; }),
-      access: myVenues.map(strip_), slots: rows_('Slots').filter(function (s) { return vset[s.venue] && myVenues.some(function (x) { return x.venue === s.venue && RL.roleGroup(x.role) === RL.roleGroup(s.role); }); }).map(strip_),
+      access: myVenues.map(strip_), slots: rows_('Slots').filter(function (s) { return vset[s.venue] && RL.norm(s.active) !== 'no' && myVenues.some(function (x) { return x.venue === s.venue && RL.roleGroup(x.role) === RL.roleGroup(s.role); }); }).map(strip_),
       closures: rows_('Closures').filter(function (c) { return vset[c.venue]; }).map(strip_),
       months: [m0, m1], today: today,
       answers: rows_('Availability').filter(function (x) { return x.personId === p.id && x.date >= today; }).map(strip_),

@@ -90,10 +90,10 @@ var Demo = (function () {
       var mine = D.shifts.filter(function (s) { return s.personId === p.id && s.date >= '2026-11-30' && s.status !== 'cancelled'; });
       var nights = {}; mine.forEach(function (s) { nights[s.date + '|' + s.venue + '|' + s.eventId] = 1; });
       var team = D.shifts.filter(function (s) { return nights[s.date + '|' + s.venue + '|' + s.eventId]; }).map(function (s) { return Object.assign({}, s, { name: name(s.personId) }); });
-      var acc = D.access.filter(function (a) { return a.personId === p.id && a.allowed !== 'no'; });
+      var acc = D.access.filter(function (a) { return a.personId === p.id && a.allowed !== 'no' && D.venues.some(function (v) { return v.code === a.venue && v.active !== 'no'; }); });
       var vs = {}; acc.forEach(function (a) { vs[a.venue] = 1; });
       return { person: p, shifts: mine, team: team, venues: D.venues.filter(function (v) { return vs[v.code]; }), access: acc,
-        slots: D.slots.filter(function (s) { return vs[s.venue] && acc.some(function (a) { return a.venue === s.venue && RL.roleGroup(a.role) === RL.roleGroup(s.role); }); }),
+        slots: D.slots.filter(function (s) { return vs[s.venue] && s.active !== 'no' && acc.some(function (a) { return a.venue === s.venue && RL.roleGroup(a.role) === RL.roleGroup(s.role); }); }),
         closures: D.closures, months: ['2026-12', '2027-01'], today: NOW.date,
         answers: D.avail.filter(function (a) { return a.personId === p.id; }), events: D.events,
         eventSlots: D.shifts.filter(function (s) { return s.venue === 'EVENTS' && !s.personId && s.status !== 'cancelled'; }),

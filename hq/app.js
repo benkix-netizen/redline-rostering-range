@@ -328,7 +328,7 @@
 
   function personSheet(id) {
     var p = id ? D.people.filter(function (x) { return x.id === id; })[0] : { name: '', roles: 'DJ', status: 'active' };
-    var venues = D.venues.filter(function (v) { return v.code !== 'EVENTS'; });
+    var venues = D.venues.filter(function (v) { return v.code !== 'EVENTS' && v.active !== 'no'; });
     var has = function (v, r, allowed) { return D.access.some(function (a) { return a.personId === p.id && a.venue === v && RL.roleGroup(a.role) === RL.roleGroup(r) && (allowed ? a.allowed !== 'no' : a.allowed === 'no'); }); };
     var grid = '<table><tr><th></th>' + ROLES.map(function (r) { return '<th>' + r + '</th>'; }).join('') + '</tr>' + venues.map(function (v) {
       return '<tr><td>' + esc(v.name) + '</td>' + ROLES.map(function (r) { return '<td><input type="checkbox" data-acc="' + esc(v.code) + '|' + r + '"' + (has(v.code, r, true) ? ' checked' : '') + ' aria-label="' + esc(v.code + ' ' + r) + '"></td>'; }).join('') + '</tr>';
@@ -403,7 +403,7 @@
   // ---------------------------------------------------------------- setup tab
   function deskSetup(main) {
     var venues = D.venues.filter(function (v) { return v.code !== 'EVENTS'; });
-    main.innerHTML = '<h2>Venues and clients</h2><p class="muted">The client gets a weekly lineup email on Mondays and a private link where they can see the lineup and ask for changes.</p>' +
+    main.innerHTML = '<h2>Venues and clients</h2>' + (D.venues.some(function (v) { return v.active === 'no'; }) ? '<p class="small muted">Not running: ' + D.venues.filter(function (v) { return v.active === 'no'; }).map(function (v) { return esc(v.name); }).join(', ') + '. Their people, slots and history are kept; set the venue back to active to reuse them.</p>' : '') + '<p class="muted">The client gets a weekly lineup email on Mondays and a private link where they can see the lineup and ask for changes.</p>' +
       venues.map(function (v) {
         return '<div class="card stack" style="margin-top:12px" data-venue="' + esc(v.code) + '"><h3>' + esc(v.name) + '</h3><div class="grid3"><label class="f">Area (travel checks)<input data-k="area" value="' + esc(v.area) + '"></label><label class="f">Client name<input data-k="clientName" value="' + esc(v.clientName) + '"></label><label class="f">Client email<input data-k="clientEmail" value="' + esc(v.clientEmail) + '"></label></div>' +
           '<div class="row"><button class="btn sm go" data-save>Save</button>' + (v.clientCode ? '<button class="btn sm" data-copy="' + esc(v.clientCode) + '">Copy client link</button>' : '') + '<button class="btn sm" data-lineup>Email next week’s lineup now</button></div></div>';
