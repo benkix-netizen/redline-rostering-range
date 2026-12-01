@@ -143,5 +143,18 @@ r = env.post({ action: 'me.get', t: seed.people.find(p => p.name === 'Mu').token
 const pubLog = env.run("rows_('ChangeLog').slice(-1)[0]"); ok(pubLog.action === 'publish', 'publish logged: ' + pubLog.note);
 // after publishing, changes need reasons again
 r = env.post(Object.assign({ action: 'admin.assign', shiftId: thu[0].id, personId: pid('Sef') }, K)); ok(!r.ok && /reason/.test(r.error), 'published sets need a reason again');
+// Closed nights
+env.mails.length = 0;
+r = env.post(Object.assign({ action: 'admin.closeNight', venue: 'LKF', date: '2027-01-26', note: 'Australia Day' }, K));
+ok(r.ok, 'close a night with no sets');
+r = env.post(Object.assign({ action: 'admin.closeNight', venue: 'LKF', date: '2027-01-15', note: 'Private function' }, K));
+ok(r.ok && r.removedSets.length === 3 && env.mails.filter(m => /Roster change/.test(m.subject)).length === 3, 'closing a published night removes and emails ' + r.removedSets.join(', '));
+const cl = env.run("rows_('ChangeLog').filter(function(l){return l.date==='2027-01-15'})"); ok(cl.every(l => l.reason === 'venue cancelled' && l.fault === ''), 'no fault for closed night');
+r = env.post(Object.assign({ action: 'admin.generate', venue: 'LKF', month: '2027-02' }, K)); const feb = r.added;
+env.post(Object.assign({ action: 'admin.closeNight', venue: 'LKF', date: '2027-02-05' }, K));
+r = env.post(Object.assign({ action: 'admin.bootstrap', from: '2027-02-01', to: '2027-02-28' }, K));
+ok(!r.shifts.some(s => s.date === '2027-02-05' && s.status !== 'cancelled'), 'draft sets on a closed night removed');
+r = env.post(Object.assign({ action: 'admin.reopenNight', venue: 'LKF', date: '2027-02-05' }, K)); ok(r.ok, 'reopen');
+r = env.post(Object.assign({ action: 'admin.generate', venue: 'LKF', month: '2027-02' }, K)); ok(r.added === 3, 'reopened night gets its sets back from the template: ' + r.added);
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exitCode = fails ? 1 : 0;

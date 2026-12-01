@@ -250,3 +250,24 @@ function confirmMonth_(personId, month) {
   });
   return count;
 }
+
+// ------------------------------------------------------------------ closed nights
+
+/** Mark a venue closed on a date. Any sets already on that night are removed (reason: venue cancelled — never counts against anyone). */
+function closeNight_(venue, date, note, by) {
+  if (!venue || !date) throw new Error('Pick a venue and a date');
+  var exists = rows_('Closures').some(function (c) { return c.venue === venue && c.date === date; });
+  if (!exists) append_('Closures', { venue: venue, date: date, note: note || 'Closed' });
+  var removed = [];
+  rows_('Shifts').filter(function (s) { return s.venue === venue && s.date === date && s.status !== 'cancelled'; }).forEach(function (s) {
+    var who = s.personId; cancelShift_(s.id, 'venue cancelled', note || 'Venue closed', by); if (who) removed.push(personName_(who));
+  });
+  if (!exists && !removed.length) logChange_({ action: 'closed night', reason: 'venue cancelled', note: venue + ' ' + RL.prettyDate(date) + (note ? ' · ' + note : ''), by: by });
+  return { removedSets: removed };
+}
+
+function reopenNight_(venue, date, by) {
+  replaceWhere_('Closures', function (c) { return c.venue === venue && c.date === date; }, []);
+  logChange_({ action: 'reopened night', reason: 'venue change', note: venue + ' ' + RL.prettyDate(date), by: by });
+  return {};
+}

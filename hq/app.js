@@ -119,7 +119,7 @@
     var body = reqs + '<div class="week-bar"><h2>' + esc(RL.prettyDate(days[0])) + ' – ' + esc(RL.prettyDate(days[6])) + '</h2>' +
       '<button class="btn sm" data-wk="-7" aria-label="Previous week">‹ Prev</button><button class="btn sm" data-wk="0">This week</button><button class="btn sm" data-wk="7" aria-label="Next week">Next ›</button></div>' +
       draftBanner(days) +
-      '<div class="row spread" style="margin-bottom:6px"><div class="chips">' + vchips + '</div><div class="row"><button class="btn sm" id="gen">Create a month from the template</button><button class="btn sm" id="auto">Auto-fill a draft month</button></div></div>';
+      '<div class="row spread" style="margin-bottom:6px"><div class="chips">' + vchips + '</div><div class="row"><button class="btn sm" id="closeN">Mark a night closed</button><button class="btn sm" id="gen">Create a month from the template</button><button class="btn sm" id="auto">Auto-fill a draft month</button></div></div>';
     var any = false;
     days.forEach(function (iso) {
       var lanes = [];
@@ -132,7 +132,7 @@
           Object.keys(evs).forEach(function (eid) { var e = D.events.filter(function (x) { return x.id === eid; })[0] || {}; lanes.push(lane(e.name || 'Event', e.location || '', evs[eid])); });
           return;
         }
-        if (closed && !sets.length) { lanes.push('<div class="lane"><div class="lane-name">' + esc(v.name) + '</div><div class="closed">' + esc(closed.note || 'Closed') + '</div></div>'); return; }
+        if (closed && !sets.filter(function (x) { return x.status !== 'cancelled'; }).length) { lanes.push('<div class="lane"><div class="lane-name">' + esc(v.name) + '<button class="btn sm ghost" data-reopen="' + esc(v.code + '|' + iso) + '">Reopen</button></div><div class="closed">Closed' + (closed.note && !/^closed$/i.test(closed.note) ? ' · ' + esc(closed.note) : '') + '</div></div>'); return; }
         if (sets.length) lanes.push(lane(v.name, v.area, sets));
       });
       if (!lanes.length) return;
@@ -149,6 +149,8 @@
     main.querySelectorAll('[data-swap]').forEach(function (b) { b.onclick = function () { adm('admin.swapDecision', { reqId: b.dataset.swap, approve: !!b.dataset.ok }).then(function (r) { toast(r.msg || 'Done'); return reload(); }).catch(fail); }; });
     $('#gen', main).onclick = generateSheet;
     $('#auto', main).onclick = function () { autofillSheet(); };
+    $('#closeN', main).onclick = function () { closeSheetFor(); };
+    main.querySelectorAll('[data-reopen]').forEach(function (b) { b.onclick = function () { var x = b.dataset.reopen.split('|'); adm('admin.reopenNight', { venue: x[0], date: x[1] }).then(function () { toast('Reopened — create the month from the template again to add its sets back'); return reload(); }).catch(fail); }; });
     main.querySelectorAll('[data-pub]').forEach(function (b) { b.onclick = function () { publishSheet(b.dataset.pub); }; });
     main.querySelectorAll('[data-autofill]').forEach(function (b) { b.onclick = function () { autofillSheet(b.dataset.autofill); }; });
   }
@@ -166,6 +168,29 @@
         '<div class="row">' + (m[k].open ? '<button class="btn sm" data-autofill="' + k + '">Auto-fill</button>' : '') + '<button class="btn sm go" data-pub="' + k + '">Publish ' + esc(monthName(k).split(' ')[0]) + '</button></div></div>';
     }).join('');
   }
+
+  function closeSheetFor(venue, date) {
+    var venues = D.venues.filter(function (v) { return v.code !== 'EVENTS' && v.active !== 'no'; });
+    var upcoming = D.closures.filter(function (c) { return c.date >= D.now.date; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    openSheet('<h2>Mark a night closed</h2><p class="muted">Public holidays, private functions, refurbs. Closed nights are skipped when you create a month, and DJs aren’t asked for availability for them. If sets are already on that night they’re removed; DJs on a published set are emailed, and it never counts against them.</p>' +
+      '<div class="grid3" style="margin-top:12px"><label class="f">Venue<select id="cv">' + venues.map(function (v) { return '<option value="' + esc(v.code) + '"' + (v.code === venue ? ' selected' : '') + '>' + esc(v.name) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Date<input id="cd" type="date" value="' + esc(date || '') + '"></label><label class="f">Why (optional)<input id="cn" placeholder="e.g. Christmas Day"></label></div>' +
+      '<div id="cwarn"></div><button class="btn go" id="cgo" style="margin-top:12px">Mark closed</button>' +
+      (upcoming.length ? '<h3 style="margin-top:20px">Coming up</h3><ul class="list">' + upcoming.map(function (c) { return '<li class="row spread"><span>' + esc(RL.prettyDate(c.date)) + ' · ' + esc(venueNameOf(c.venue)) + (c.note && !/^closed$/i.test(c.note) ? ' <span class="muted">· ' + esc(c.note) + '</span>' : '') + '</span><button class="btn sm" data-ro="' + esc(c.venue + '|' + c.date) + '">Reopen</button></li>'; }).join('') + '</ul>' : ''), function (sh) {
+      var warn = function () {
+        var v = $('#cv', sh).value, d = $('#cd', sh).value;
+        var on = D.shifts.filter(function (x) { return x.venue === v && x.date === d && x.status !== 'cancelled'; });
+        var named = on.filter(function (x) { return x.personId; }).map(function (x) { return pname(x.personId) + (x.published ? '' : ' (draft)'); });
+        $('#cwarn', sh).innerHTML = on.length ? '<div class="banner" style="margin-top:12px">' + on.length + ' set' + (on.length > 1 ? 's are' : ' is') + ' already on that night' + (named.length ? ': ' + esc(named.join(', ')) + '. They’ll be taken off and told.' : '. They’ll be removed.') + '</div>' : '';
+      };
+      $('#cv', sh).onchange = warn; $('#cd', sh).oninput = warn; warn();
+      $('#cgo', sh).onclick = function () {
+        adm('admin.closeNight', { venue: $('#cv', sh).value, date: $('#cd', sh).value, note: $('#cn', sh).value.trim() }).then(function (r) { closeSheet(); toast('Marked closed' + (r.removedSets.length ? ' — ' + r.removedSets.join(', ') + ' taken off' : '')); return reload(); }).catch(fail);
+      };
+      sh.querySelectorAll('[data-ro]').forEach(function (b) { b.onclick = function () { var x = b.dataset.ro.split('|'); adm('admin.reopenNight', { venue: x[0], date: x[1] }).then(function () { closeSheet(); toast('Reopened — create the month from the template again to add its sets back'); return reload(); }).catch(fail); }; });
+    });
+  }
+  function venueNameOf(code) { var v = D.venues.filter(function (x) { return x.code === code; })[0]; return v ? v.name : code; }
 
   function autofillSheet(month) {
     var dm = draftMonths(), months = Object.keys(dm).sort();

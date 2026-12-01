@@ -81,6 +81,17 @@ var Demo = (function () {
       res.picks.forEach(function (pk) { var s = by('id', pk.shiftId, D.shifts); s.personId = pk.personId; s.status = 'assigned'; });
       return { filled: res.picks.length, left: res.left.length, picks: res.picks, leftIds: res.left };
     },
+    'admin.closeNight': function (b) {
+      if (!b.venue || !b.date) throw new Error('Pick a venue and a date');
+      if (!D.closures.some(function (c) { return c.venue === b.venue && c.date === b.date; })) D.closures.push({ venue: b.venue, date: b.date, note: b.note || 'Closed' });
+      var removed = [];
+      D.shifts.filter(function (s) { return s.venue === b.venue && s.date === b.date && s.status !== 'cancelled'; }).forEach(function (s) {
+        if (s.personId) { removed.push(name(s.personId)); if (s.published) mail(name(s.personId), 'removed'); }
+        s.status = 'cancelled'; if (s.published) log({ shift: s, fromId: s.personId, action: 'cancel slot', reason: 'venue cancelled', note: b.note || 'Venue closed' });
+      });
+      return { removedSets: removed };
+    },
+    'admin.reopenNight': function (b) { D.closures = D.closures.filter(function (c) { return !(c.venue === b.venue && c.date === b.date); }); return {}; },
     'admin.cover': function (b) {
       var s = by('id', b.shiftId, D.shifts), from = s.personId;
       if (!s.published) throw new Error('This set is still a draft — publish it first, or just pick someone.');

@@ -237,7 +237,7 @@ var RL = (function () {
     var y = +month.slice(0, 4), m = +month.slice(5, 7);
     var first = dayNum(month + '-01'), last = dayNum(isoFromDayNum(Math.round(Date.UTC(y, m, 1) / 86400000) - 1));
     var have = {};
-    (existing || []).forEach(function (s) { have[s.venue + '|' + s.date + '|' + s.position + '|' + fmtMin(toMin(s.start))] = 1; });
+    (existing || []).forEach(function (s) { if (norm(s.status) !== 'cancelled') have[s.venue + '|' + s.date + '|' + s.position + '|' + fmtMin(toMin(s.start))] = 1; });
     var out = [];
     for (var d = first; d <= last; d++) {
       var iso = isoFromDayNum(d), wd = weekday(iso);

@@ -56,7 +56,8 @@ function route_(b) {
     case 'admin.approve': return approve_(b.personId, b.access);
     case 'admin.saveVenue': return saveVenue_(b.venue);
     case 'admin.saveSlots': replaceWhere_('Slots', function (r) { return r.venue === b.venue; }, b.slots || []); return {};
-    case 'admin.saveClosure': append_('Closures', { venue: b.venue, date: b.date, note: b.note || 'CLOSED' }); return {};
+    case 'admin.closeNight': return closeNight_(b.venue, b.date, b.note, by);
+    case 'admin.reopenNight': return reopenNight_(b.venue, b.date, by);
     case 'admin.hours': return { rows: RL.hoursReport(b.month, rows_('Shifts'), RL.indexBy(rows_('People'), 'id')) };
     case 'admin.sendLineup': return { sent: sendLineup_(b.venue, b.from, b.to) };
     case 'admin.nudge': return { sent: nudgeAvailability_(b.month, true) };
