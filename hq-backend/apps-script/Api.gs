@@ -1,0 +1,296 @@
+/* Web app entry points.
+ *  doPost: JSON API for the website (body is JSON sent as text/plain).
+ *  doGet:  one-tap email links (?a=...&sig=...) and public JSON (?api=...).
+ */
+
+function doPost(e) {
+  var body = {};
+  try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return json_({ ok: false, error: 'Bad request' }); }
+  try { return json_(Object.assign({ ok: true }, route_(body))); }
+  catch (err) { return json_({ ok: false, error: String(err.message || err) }); }
+}
+
+function doGet(e) {
+  var p = e.parameter || {};
+  if (p.a) return linkPage_(p);
+  if (p.api) { try { return json_(Object.assign({ ok: true }, route_(p))); } catch (err) { return json_({ ok: false, error: String(err.message || err) }); } }
+  return HtmlService.createHtmlOutput('<p>REDLINE Roster backend is running. Open the roster site instead.</p>');
+}
+
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+function isAdmin_(b) { return b.key && b.key === prop_('ADMIN_KEY'); }
+function me_(b) {
+  if (!b.t) throw new Error('Missing link');
+  var p = find_('People', 'token', String(b.t));
+  if (!p) throw new Error('This link is no longer valid — ask Buttons for a new one.');
+  return p;
+}
+
+function route_(b) {
+  var a = b.action || b.api;
+  // ---------------------------------------------------------------- public
+  if (a === 'public.roster') return publicRoster_(b);
+  if (a === 'join') return join_(b);
+  if (a === 'client.get') return client_(b);
+  if (a === 'client.request') return clientRequest_(b);
+  // ---------------------------------------------------------------- DJs
+  if (a.indexOf('me.') === 0) return meRoute_(a, b, me_(b));
+  // ---------------------------------------------------------------- admin
+  if (!isAdmin_(b)) throw new Error('Not signed in');
+  var by = 'admin';
+  switch (a) {
+    case 'admin.bootstrap': return bootstrap_(b);
+    case 'admin.assign': return assign_(b.shiftId, b.personId || '', b.reason, b.note, by, b.notify);
+    case 'admin.saveShift': return { shift: saveShift_(b.shift, by) };
+    case 'admin.cancelShift': return { shift: cancelShift_(b.shiftId, b.reason, b.note, by) };
+    case 'admin.generate': return { added: generate_(b.venue, b.month, by) };
+    case 'admin.saveEvent': return { event: saveEvent_(b.event, b.slots, by) };
+    case 'admin.cover': return requestCover_(b.shiftId, b.reason, b.note, by);
+    case 'admin.swapDecision': return decideSwap_(b.reqId, !!b.approve, by);
+    case 'admin.closeRequest': { var rq = find_('Requests', 'id', b.reqId); if (rq && rq.status === 'open') { rq.status = 'handled'; rq.resolvedAt = now_().iso; update_('Requests', rq); } return {}; }
+    case 'admin.setEnd': return { shift: checkout_(b.shiftId, b.actualEnd, 'admin', by) };
+    case 'admin.savePerson': return savePerson_(b.person, b.access);
+    case 'admin.approve': return approve_(b.personId, b.access);
+    case 'admin.saveVenue': return saveVenue_(b.venue);
+    case 'admin.saveSlots': replaceWhere_('Slots', function (r) { return r.venue === b.venue; }, b.slots || []); return {};
+    case 'admin.saveClosure': append_('Closures', { venue: b.venue, date: b.date, note: b.note || 'CLOSED' }); return {};
+    case 'admin.hours': return { rows: RL.hoursReport(b.month, rows_('Shifts'), RL.indexBy(rows_('People'), 'id')) };
+    case 'admin.sendLineup': return { sent: sendLineup_(b.venue, b.from, b.to) };
+    case 'admin.nudge': return { sent: nudgeAvailability_(b.month, true) };
+    case 'admin.mailTest': return { sent: mailAdmin_('Roster email test', '<p>If you can read this, roster emails work.</p>') };
+  }
+  throw new Error('Unknown action ' + a);
+}
+
+function bootstrap_(b) {
+  var n = now_();
+  var from = b.from || RL.isoFromDayNum(RL.dayNum(n.date) - 35), to = b.to || RL.isoFromDayNum(RL.dayNum(n.date) + 120);
+  var inRange = function (r) { return r.date >= from && r.date <= to; };
+  var log = rows_('ChangeLog');
+  return {
+    now: n, from: from, to: to, siteUrl: prop_('SITE_URL', ''), threshold: +prop_('OFFENDER_THRESHOLD', 4),
+    people: rows_('People').map(strip_), access: rows_('Access').map(strip_), venues: rows_('Venues').map(strip_),
+    slots: rows_('Slots').map(strip_), closures: rows_('Closures').map(strip_), events: rows_('Events').map(strip_),
+    shifts: rows_('Shifts').filter(inRange).map(strip_), avail: rows_('Availability').filter(inRange).map(strip_),
+    log: log.slice(Math.max(0, log.length - 1500)).map(strip_), requests: rows_('Requests').filter(function (r) { return r.status === 'open'; }).map(strip_)
+  };
+}
+
+// ------------------------------------------------------------------ DJ pages
+
+function meRoute_(a, b, p) {
+  var n = now_();
+  if (a === 'me.get') {
+    var today = n.date;
+    var mine = rows_('Shifts').filter(function (s) { return s.personId === p.id && s.date >= RL.isoFromDayNum(RL.dayNum(today) - 1) && s.status !== 'cancelled'; });
+    var nights = {}; mine.forEach(function (s) { nights[s.date + '|' + s.venue + '|' + s.eventId] = 1; });
+    var team = rows_('Shifts').filter(function (s) { return nights[s.date + '|' + s.venue + '|' + s.eventId] && s.status !== 'cancelled'; })
+      .map(function (s) { return { id: s.id, date: s.date, venue: s.venue, eventId: s.eventId, position: s.position, start: s.start, end: s.end, name: personName_(s.personId) }; });
+    var myVenues = rows_('Access').filter(function (x) { return x.personId === p.id && RL.norm(x.allowed) !== 'no'; });
+    var vset = {}; myVenues.forEach(function (x) { vset[x.venue] = 1; });
+    // Availability is asked for this month (remaining nights) and next month.
+    var m0 = today.slice(0, 7), d = new Date(Date.UTC(+m0.slice(0, 4), +m0.slice(5, 7), 1)), m1 = d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2);
+    var upcomingEvents = rows_('Events').filter(function (e) { return e.date >= today && RL.norm(e.status) !== 'cancelled'; });
+    var eventSlots = rows_('Shifts').filter(function (s) { return s.venue === 'EVENTS' && s.date >= today && !s.personId && s.status !== 'cancelled' && !RL.blockReason(p, s, { access: rows_('Access'), eventsById: RL.indexBy(rows_('Events'), 'id') }); });
+    return {
+      person: { id: p.id, name: p.name, realName: p.realName, email: p.email, phone: p.phone, instagram: p.instagram, genres: p.genres, roles: p.roles, status: p.status },
+      shifts: mine.map(strip_), team: team, venues: rows_('Venues').filter(function (v) { return vset[v.code]; }).map(function (v) { return { code: v.code, name: v.name }; }),
+      access: myVenues.map(strip_), slots: rows_('Slots').filter(function (s) { return vset[s.venue] && myVenues.some(function (x) { return x.venue === s.venue && RL.roleGroup(x.role) === RL.roleGroup(s.role); }); }).map(strip_),
+      closures: rows_('Closures').filter(function (c) { return vset[c.venue]; }).map(strip_),
+      months: [m0, m1], today: today,
+      answers: rows_('Availability').filter(function (x) { return x.personId === p.id && x.date >= today; }).map(strip_),
+      events: upcomingEvents.map(function (e) { return { id: e.id, date: e.date, name: e.name, location: e.location, brief: e.brief }; }),
+      eventSlots: eventSlots.map(strip_),
+      requests: rows_('Requests').filter(function (r) { return r.fromId === p.id && r.status === 'open'; }).map(strip_),
+      people: rows_('People').filter(function (x) { return x.status === 'active' && x.id !== p.id; }).map(function (x) { return { id: x.id, name: x.name, roles: x.roles }; })
+    };
+  }
+  if (a === 'me.availability') {
+    var rowsOut = (b.answers || []).map(function (x) {
+      return { at: n.iso, personId: p.id, date: x.date, venue: x.venue, role: x.role || 'DJ', position: x.position || '', start: x.start || '', answer: RL.norm(x.answer), note: x.note || '' };
+    }).filter(function (x) { return ['yes', 'maybe', 'no'].indexOf(x.answer) >= 0 && x.date >= n.date; });
+    appendMany_('Availability', rowsOut);
+    return { saved: rowsOut.length };
+  }
+  if (a === 'me.confirm') return confirm_(b.shiftId, p.id);
+  if (a === 'me.drop') return { request: dropOut_(p.id, b.shiftId, b.note) };
+  if (a === 'me.swap') return { request: requestSwap_(p.id, b.shiftId, b.toId, b.note) };
+  if (a === 'me.checkout') return { shift: checkoutMine_(p, b.shiftId, b.end) };
+  if (a === 'me.profile') return { person: saveProfile_(p, b.profile || {}, b.files || []) };
+  throw new Error('Unknown action ' + a);
+}
+
+function checkoutMine_(p, shiftId, end) {
+  var s = find_('Shifts', 'id', shiftId);
+  if (!s || s.personId !== p.id) throw new Error("That isn't your set");
+  return checkout_(shiftId, end, 'confirmed', p.name);
+}
+
+// ------------------------------------------------------------------ people
+
+var PROFILE_FIELDS = ['name', 'realName', 'email', 'phone', 'instagram', 'genres'];
+
+function saveProfile_(p, prof, files) {
+  PROFILE_FIELDS.forEach(function (k) { if (prof[k] != null && (k !== 'name' || p.status === 'pending')) p[k] = String(prof[k]).slice(0, 200); });
+  update_('People', p);
+  saveFiles_(p, files);
+  return { id: p.id, name: p.name };
+}
+
+/** Logos / press shots into ALL DJ ASSETS/<name>. */
+function saveFiles_(p, files) {
+  if (!files || !files.length) return;
+  var rootId = prop_('ASSETS_FOLDER_ID'); if (!rootId) return;
+  var folder;
+  if (p.assetsFolder) { try { folder = DriveApp.getFolderById(p.assetsFolder); } catch (e) { folder = null; } }
+  if (!folder) {
+    var root = DriveApp.getFolderById(rootId), it = root.getFoldersByName(p.name);
+    folder = it.hasNext() ? it.next() : root.createFolder(p.name);
+    p.assetsFolder = folder.getId(); update_('People', p);
+  }
+  files.slice(0, 6).forEach(function (f) {
+    if (!f || !f.data) return;
+    var bytes = Utilities.base64Decode(String(f.data).replace(/^data:[^,]+,/, ''));
+    if (bytes.length > 15 * 1024 * 1024) return;
+    folder.createFile(Utilities.newBlob(bytes, f.type || 'application/octet-stream', String(f.name || 'upload').replace(/[\\/]/g, '_')));
+  });
+}
+
+function join_(b) {
+  var prof = b.profile || {};
+  var email = RL.norm(prof.email);
+  if (!prof.name || !email || email.indexOf('@') < 1) throw new Error('Add your DJ name and email');
+  var cache = CacheService.getScriptCache();
+  if (cache.get('join:' + email)) throw new Error('Already received — Buttons will be in touch.');
+  cache.put('join:' + email, '1', 600);
+  var existing = rows_('People').filter(function (x) { return RL.norm(x.email) === email; })[0];
+  if (existing) {
+    mailAdmin_('Profile link requested: ' + existing.name, '<p>' + esc_(existing.name) + ' tried to sign up again. Their page: <a href="' + profileUrl_(existing) + '">' + profileUrl_(existing) + '</a></p>');
+    throw new Error("You're already on the roster — check your email for your link, or ask Buttons.");
+  }
+  var p = {
+    id: newId_('P'), name: String(prof.name).slice(0, 60), aliases: '', realName: prof.realName || '', email: prof.email, phone: prof.phone || '', instagram: prof.instagram || '',
+    roles: (prof.roles || ['DJ']).join(', '), status: 'pending', blocked: '', genres: prof.genres || '',
+    notes: 'Wants: ' + (prof.venues || []).join(', ') + (prof.about ? ' · ' + String(prof.about).slice(0, 400) : ''), token: token_(), assetsFolder: '', createdAt: now_().iso
+  };
+  append_('People', p);
+  saveFiles_(p, b.files || []);
+  mailAdmin_('New sign-up: ' + p.name, '<p><b>' + esc_(p.name) + '</b> (' + esc_(p.realName) + ') signed up.</p><p>Roles: ' + esc_(p.roles) + '<br>Interested in: ' + esc_((prof.venues || []).join(', ')) +
+    '<br>Instagram: ' + esc_(p.instagram) + '<br>Genres: ' + esc_(p.genres) + '</p>' + button_(siteUrl_('#/desk/people'), 'Review in the desk'));
+  return { pending: true };
+}
+
+function savePerson_(person, access) {
+  var p = person.id ? find_('People', 'id', person.id) : null;
+  if (!p) { p = Object.assign({ id: newId_('P'), token: token_(), status: 'active', createdAt: now_().iso }, person); append_('People', p); }
+  else { Object.keys(person).forEach(function (k) { if (k !== 'id' && k !== 'token') p[k] = person[k]; }); update_('People', p); }
+  if (access) replaceWhere_('Access', function (r) { return r.personId === p.id; }, access.map(function (x) { return { personId: p.id, venue: x.venue, role: x.role, allowed: x.allowed || 'yes', note: x.note || '' }; }));
+  return { person: strip_(p) };
+}
+
+function approve_(personId, access) {
+  var p = find_('People', 'id', personId); if (!p) throw new Error('Not found');
+  p.status = 'active'; update_('People', p);
+  if (access) savePerson_({ id: p.id }, access);
+  send_(p.email, "You're on the REDLINE roster", '<p>Welcome, ' + esc_(p.name) + "! You're approved.</p><p>This is your personal page for your sets, availability and profile. Keep the link private:</p>" +
+    button_(profileUrl_(p), 'Open my roster page'));
+  return { person: strip_(p) };
+}
+
+function saveVenue_(v) {
+  var cur = find_('Venues', 'code', v.code);
+  if (!cur) { v.clientCode = v.clientCode || token_(16); append_('Venues', v); return { venue: v }; }
+  Object.keys(v).forEach(function (k) { if (k !== 'code') cur[k] = v[k]; });
+  if (!cur.clientCode) cur.clientCode = token_(16);
+  update_('Venues', cur); return { venue: strip_(cur) };
+}
+
+// ------------------------------------------------------------------ public + clients
+
+function lineup_(filter, from, to) {
+  var people = RL.indexBy(rows_('People'), 'id'), events = RL.indexBy(rows_('Events'), 'id');
+  return rows_('Shifts').filter(function (s) { return s.date >= from && s.date <= to && s.status !== 'cancelled' && filter(s); })
+    .map(function (s) {
+      var e = events[s.eventId];
+      return { id: s.id, date: s.date, venue: s.venue, event: e ? e.name : '', location: e ? e.location : '', role: s.role, position: s.position, start: s.start, end: s.end,
+        name: s.personId ? (people[s.personId] || {}).name : '', confirmed: s.status === 'confirmed' };
+    }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : RL.window(a)[0] - RL.window(b)[0]; });
+}
+
+function publicRoster_(b) {
+  var n = now_();
+  var from = b.from || n.date, to = b.to || RL.isoFromDayNum(RL.dayNum(n.date) + 35);
+  return { venues: rows_('Venues').filter(function (v) { return v.active !== 'no'; }).map(function (v) { return { code: v.code, name: v.name }; }),
+    lineup: lineup_(function (s) { return (!b.venue || s.venue === b.venue) && s.personId && RL.roleGroup(s.role) !== 'STAFF'; }, from, to) };
+}
+
+function client_(b) {
+  var v = rows_('Venues').filter(function (x) { return x.clientCode && x.clientCode === b.code; })[0];
+  if (!v) throw new Error('This link is not valid');
+  var n = now_();
+  return { venue: { code: v.code, name: v.name }, lineup: lineup_(function (s) { return s.venue === v.code; }, n.date, RL.isoFromDayNum(RL.dayNum(n.date) + 28)) };
+}
+
+function clientRequest_(b) {
+  var v = rows_('Venues').filter(function (x) { return x.clientCode && x.clientCode === b.code; })[0];
+  if (!v) throw new Error('This link is not valid');
+  var s = b.shiftId ? find_('Shifts', 'id', b.shiftId) : null;
+  logChange_({ shift: s, action: 'client request', reason: 'venue change', note: String(b.message || '').slice(0, 500), by: v.clientName || v.code });
+  mailAdmin_('Request from ' + v.name, '<p>' + esc_(v.clientName || v.name) + ' asked:</p><blockquote>' + esc_(b.message) + '</blockquote>' + (s ? whenWhere_(s) : ''));
+  return { sent: true };
+}
+
+function sendLineup_(venueCode, from, to) {
+  var v = find_('Venues', 'code', venueCode); if (!v || !v.clientEmail) return 0;
+  var rows = lineup_(function (s) { return s.venue === venueCode; }, from, to);
+  var html = '<p>Hi ' + esc_(v.clientName || '') + ", here's the lineup for " + esc_(v.name) + ':</p><table style="border-collapse:collapse">' +
+    rows.map(function (r) { return '<tr><td style="padding:4px 12px 4px 0">' + RL.prettyDate(r.date) + '</td><td style="padding:4px 12px 4px 0">' + RL.prettyTime(r.start) + '–' + RL.prettyTime(r.end) + '</td><td style="padding:4px 0"><b>' + esc_(r.name || 'TBC') + '</b></td></tr>'; }).join('') +
+    '</table>' + button_(siteUrl_('#/client?c=' + v.clientCode), 'View or request a change');
+  return send_(v.clientEmail, v.name + ' lineup ' + RL.prettyDate(from) + ' – ' + RL.prettyDate(to), html) ? 1 : 0;
+}
+
+// ------------------------------------------------------------------ one-tap links
+
+function page_(title, msg, extra) {
+  return HtmlService.createHtmlOutput('<meta name="viewport" content="width=device-width,initial-scale=1"><div style="font-family:Helvetica,Arial,sans-serif;max-width:420px;margin:40px auto;padding:0 20px;color:#111">' +
+    '<div style="font-weight:900;letter-spacing:.12em;color:#e10600">REDLINE ROSTER</div><h2>' + esc_(title) + '</h2><p style="font-size:17px">' + esc_(msg) + '</p>' + (extra || '') + '</div>')
+    .setTitle('REDLINE Roster').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+function linkPage_(p) {
+  var bad = verify_(p);
+  if (bad) return page_('Hmm', bad);
+  try {
+    var s = p.s ? find_('Shifts', 'id', p.s) : null;
+    switch (p.a) {
+      case 'confirm': { var r = confirm_(p.s, p.p); return page_(r.ok ? 'Locked in ✅' : 'Heads up', r.msg); }
+      case 'decline': {
+        if (!s || s.personId !== p.p) return page_('Heads up', "This set isn't yours any more.");
+        var hrs = RL.noticeHours(s, now_().min);
+        if (s.confirmedAt || hrs < 168) { dropOut_(p.p, s.id, 'Tapped "can\'t do it" in email'); return page_('Got it', "Buttons has been told you can't make it and will sort cover."); }
+        assign_(s.id, '', 'declined booking', 'Declined from email', personName_(p.p), false);
+        mailAdmin_('Declined: ' + personName_(p.p) + ' · ' + RL.prettyDate(s.date) + ' ' + s.venue, '<p>' + esc_(personName_(p.p)) + ' declined ' + esc_(slotLabel_(s)) + '. The slot is open again.</p>' + button_(siteUrl_('#/desk'), 'Open the desk'));
+        return page_('No worries', "You're off that set. Thanks for letting us know early.");
+      }
+      case 'done': checkout_(p.s, s.end, 'confirmed', personName_(p.p)); return page_('Thanks ✅', 'Logged: finished at ' + RL.prettyTime(s.end) + '.');
+      case 'late':
+        if (p.t) { var m = RL.toMin(p.t); if (m == null) return page_('Hmm', 'That time looks off — try again from the email.'); checkout_(p.s, RL.fmtMin(m), 'confirmed', personName_(p.p)); return page_('Thanks ✅', 'Logged: finished at ' + RL.prettyTime(RL.fmtMin(m)) + '.'); }
+        var action = ScriptApp.getService().getUrl();
+        var hidden = Object.keys(p).map(function (k) { return '<input type="hidden" name="' + esc_(k) + '" value="' + esc_(p[k]) + '">'; }).join('');
+        return page_('What time did you finish?', RL.prettyDate(s.date) + ' · ' + s.venue + ' (scheduled ' + RL.prettyTime(s.end) + ')',
+          '<form method="get" action="' + action + '">' + hidden + '<input name="t" type="time" required value="' + esc_(s.end) + '" style="font-size:22px;padding:10px;width:100%;box-sizing:border-box"><button style="margin-top:14px;width:100%;padding:14px;font-size:17px;font-weight:700;background:#e10600;color:#fff;border:0;border-radius:10px">Save</button></form>');
+      case 'take': { var t = takeCover_(p.r, p.p); return page_(t.ok ? "You're on 🙌" : 'Too slow!', t.msg); }
+      case 'swapok': { var a = decideSwap_(p.r, true, 'admin (email)'); return page_('Done', a.msg); }
+      case 'swapno': { var d = decideSwap_(p.r, false, 'admin (email)'); return page_('Done', d.msg); }
+      case 'coverall': {
+        var req = find_('Requests', 'id', p.r);
+        if (!req || req.status !== 'open') return page_('Done', 'Already handled.');
+        req.status = 'sent to cover'; req.resolvedAt = now_().iso; update_('Requests', req);
+        var res = requestCover_(req.shiftId, 'dropped', req.note, 'admin (email)');
+        return page_('Cover request sent', 'Emailed ' + res.emailed + ' people: ' + res.offered.join(', ') + '. The first to tap gets it.');
+      }
+    }
+    return page_('Hmm', 'Unknown link.');
+  } catch (err) { return page_('Something went wrong', String(err.message || err)); }
+}

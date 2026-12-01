@@ -1,0 +1,282 @@
+/*
+ * REDLINE Roster — shared rules.
+ * Plain functions with no dependencies, used by both the Apps Script backend
+ * (copied in as Core.gs) and the website (demo mode + instant previews).
+ * Times are Melbourne wall-clock. A "local minute" is minutes since
+ * 1970-01-01 00:00 local time, so 9pm-1am shifts simply run past midnight.
+ */
+
+var RL = (function () {
+  var DAY = 1440;
+
+  // Positions that are DJ sets (NEO names its DJ slots).
+  var DJ_POSITIONS = ['dj', 'open', 'premain', 'main 1', 'main 2', 'close', 'opener', 'warm up', 'headline'];
+  var MEDIA_ROLES = ['media', 'photographer', 'social media', 'videographer', 'content'];
+
+  function norm(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
+
+  /** Role family a slot belongs to: DJ, MC, MEDIA, or the role itself. */
+  function roleGroup(role) {
+    var r = norm(role);
+    if (DJ_POSITIONS.indexOf(r) >= 0) return 'DJ';
+    if (r === 'mc' || r === 'host') return 'MC';
+    if (MEDIA_ROLES.indexOf(r) >= 0) return 'MEDIA';
+    return r.toUpperCase();
+  }
+
+  function splitList(s) {
+    return String(s || '').split(/[,;|]/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+
+  /** "21:00" / "9:00 pm" / 0.875 (sheet fraction) -> minutes after midnight, or null. */
+  function toMin(t) {
+    if (t === '' || t == null) return null;
+    if (typeof t === 'number') return Math.round((t % 1) * DAY);
+    var s = norm(t).replace(/\s+/g, '');
+    if (s === 'close' || s === 'late') return null;
+    var m = s.match(/^(\d{1,2})(?::|\.)?(\d{2})?(am|pm)?$/);
+    if (!m) return null;
+    var h = +m[1], mi = +(m[2] || 0);
+    if (m[3] === 'pm' && h < 12) h += 12;
+    if (m[3] === 'am' && h === 12) h = 0;
+    return h * 60 + mi;
+  }
+
+  function fmtMin(m) {
+    if (m == null) return '';
+    m = ((m % DAY) + DAY) % DAY;
+    var h = Math.floor(m / 60), mi = m % 60;
+    return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+  }
+
+  /** 21:00 -> "9pm", 22:30 -> "10:30pm", 00:00 -> "12am". */
+  function prettyTime(hhmm) {
+    var m = toMin(hhmm); if (m == null) return hhmm ? String(hhmm) : 'close';
+    var h = Math.floor(m / 60), mi = m % 60, ap = h >= 12 ? 'pm' : 'am';
+    h = h % 12; if (h === 0) h = 12;
+    return h + (mi ? ':' + (mi < 10 ? '0' : '') + mi : '') + ap;
+  }
+
+  function dayNum(iso) { // "2026-12-04" -> days since epoch
+    var p = String(iso).split('-');
+    return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000);
+  }
+  function isoFromDayNum(n) {
+    var d = new Date(n * 86400000);
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function weekday(iso) { return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(dayNum(iso) * 86400000).getUTCDay()]; }
+  function prettyDate(iso) {
+    var d = new Date(dayNum(iso) * 86400000);
+    return weekday(iso).slice(0, 3) + ' ' + d.getUTCDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()];
+  }
+
+  /**
+   * [start, end] in local minutes. A set starting before 7am belongs to the
+   * night before (LKF's "12am - 2am" on a Friday is really Saturday 00:00),
+   * matching how every roster sheet lists it.
+   */
+  function window_(shift) {
+    var base = dayNum(shift.date) * DAY;
+    var s = toMin(shift.start), e = toMin(shift.end);
+    if (s == null) s = 20 * 60;
+    if (s < 7 * 60) s += DAY;
+    if (e == null) e = s + 60;            // "close" with no time: assume an hour
+    else { if (s >= DAY) e += DAY; if (e <= s) e += DAY; }
+    return [base + s, base + e];
+  }
+
+  function hours(shift) { var w = window_(shift); return Math.round((w[1] - w[0]) / 60 * 100) / 100; }
+
+  function overlaps(a, b) { var x = window_(a), y = window_(b); return x[0] < y[1] && y[0] < x[1]; }
+
+  function indexBy(list, key) { var o = {}; (list || []).forEach(function (r) { o[r[key]] = r; }); return o; }
+
+  // ---------------------------------------------------------------- who can work
+
+  /** Returns null if allowed, otherwise a short reason. */
+  function blockReason(person, shift, ctx) {
+    if (!person) return 'unknown person';
+    if (norm(person.status) !== 'active') return person.status === 'pending' ? 'awaiting approval' : 'inactive';
+    var group = roleGroup(shift.role);
+    var roles = splitList(person.roles).map(roleGroup);
+    if (roles.indexOf(group) < 0) return 'not a ' + group;
+    var ev = shift.eventId && ctx.eventsById ? ctx.eventsById[shift.eventId] : null;
+    var where = norm(ev ? ev.location : '') + ' ' + norm(ev ? ev.name : '');
+    var blocked = splitList(person.blocked).map(norm);
+    for (var i = 0; i < blocked.length; i++) {
+      if (blocked[i] && (where.indexOf(blocked[i]) >= 0 || norm(shift.venue) === blocked[i])) return "can't play " + blocked[i];
+    }
+    if (shift.venue === 'EVENTS') return null; // one-offs: role + blocks decide
+    var rows = (ctx.access || []).filter(function (a) { return a.personId === person.id && a.venue === shift.venue && roleGroup(a.role) === group; });
+    if (!rows.length) return 'not on ' + shift.venue + ' ' + group + ' list';
+    if (rows.some(function (a) { return norm(a.allowed) === 'no'; })) {
+      var r = rows.filter(function (a) { return norm(a.allowed) === 'no'; })[0];
+      return r.note ? r.note : 'blocked at ' + shift.venue;
+    }
+    return null;
+  }
+
+  /** yes / maybe / no / '' for a person and a shift. */
+  function availability(personId, shift, avail) {
+    var best = '';
+    var s = toMin(shift.start);
+    (avail || []).forEach(function (a) {
+      if (a.personId !== personId || a.date !== shift.date) return;
+      if (a.venue && a.venue !== shift.venue && a.venue !== '*') return;
+      var pos = norm(a.position);
+      var match = !pos || pos === 'any' || pos === norm(shift.position) || pos === norm(shift.role) ||
+        (a.start && toMin(a.start) === s);
+      if (!match) return;
+      // Latest answer wins (rows are appended in time order).
+      best = norm(a.answer);
+    });
+    return best;
+  }
+
+  /** Other bookings that make this one impossible or tight. */
+  function conflicts(personId, shift, shifts, venuesByCode, eventsById) {
+    var out = [];
+    var w = window_(shift);
+    (shifts || []).forEach(function (o) {
+      if (o.id === shift.id || o.personId !== personId || norm(o.status) === 'cancelled') return;
+      var v = window_(o);
+      if (v[0] < w[1] && w[0] < v[1]) { out.push({ type: 'clash', shift: o }); return; }
+      var gap = v[0] >= w[1] ? v[0] - w[1] : w[0] - v[1];
+      if (gap < 0 || gap > 180) return;
+      var a1 = areaOf(shift, venuesByCode, eventsById), a2 = areaOf(o, venuesByCode, eventsById);
+      if (a1 && a2 && a1 !== a2 && gap < 90) out.push({ type: 'travel', shift: o, gap: gap });
+      else if (gap === 0 && o.venue !== shift.venue) out.push({ type: 'tight', shift: o, gap: gap });
+    });
+    return out;
+  }
+
+  function areaOf(shift, venuesByCode, eventsById) {
+    if (shift.eventId && eventsById && eventsById[shift.eventId]) return norm(eventsById[shift.eventId].area);
+    var v = venuesByCode && venuesByCode[shift.venue];
+    return v ? norm(v.area) : '';
+  }
+
+  // ---------------------------------------------------------------- reliability
+
+  var FAULT_WEIGHT = { 'no-show': 5, 'dropped': 1, 'late': 1, 'unapproved swap': 2, 'left early': 2 };
+
+  /** Weighted fault score over the last `days` (default 180). */
+  function reliability(personId, log, nowLocalMin, days) {
+    days = days || 180;
+    var since = nowLocalMin - days * DAY;
+    var r = { score: 0, noShows: 0, drops: 0, lateDrops: 0, late: 0, other: 0, events: [] };
+    (log || []).forEach(function (l) {
+      if (l.faultPersonId !== personId || norm(l.fault) !== 'dj') return;
+      if (l.at != null && l.at < since) return;
+      var reason = norm(l.reason);
+      var w = FAULT_WEIGHT[reason] || 1;
+      if (reason === 'dropped') {
+        var n = +l.noticeHours;
+        if (!isNaN(n)) w = n < 24 ? 3 : n < 72 ? 2 : 1;
+        r.drops++; if (!isNaN(n) && n < 72) r.lateDrops++;
+      } else if (reason === 'no-show') r.noShows++;
+      else if (reason === 'late') r.late++;
+      else r.other++;
+      r.score += w; r.events.push(l);
+    });
+    return r;
+  }
+
+  function noticeHours(shift, nowLocalMin) { return Math.round((window_(shift)[0] - nowLocalMin) / 60); }
+
+  // ---------------------------------------------------------------- suggestions
+
+  /**
+   * Rank everyone for a slot. ctx = { people, access, avail, shifts, log,
+   * venues, events, nowLocalMin, threshold }.
+   */
+  function rank(shift, ctx) {
+    var venuesByCode = indexBy(ctx.venues, 'code');
+    var eventsById = indexBy(ctx.events, 'id');
+    var c2 = { access: ctx.access, eventsById: eventsById };
+    var month = String(shift.date).slice(0, 7);
+    var loads = {};
+    (ctx.shifts || []).forEach(function (s) {
+      if (s.personId && String(s.date).slice(0, 7) === month && norm(s.status) !== 'cancelled') loads[s.personId] = (loads[s.personId] || 0) + 1;
+    });
+    var good = [], other = [];
+    (ctx.people || []).forEach(function (p) {
+      var block = blockReason(p, shift, c2);
+      if (block === 'not a ' + roleGroup(shift.role) || block === 'inactive') return; // irrelevant people
+      var ans = availability(p.id, shift, ctx.avail);
+      var cf = conflicts(p.id, shift, ctx.shifts, venuesByCode, eventsById);
+      var rel = reliability(p.id, ctx.log, ctx.nowLocalMin);
+      var flags = [];
+      if (block) flags.push(block);
+      if (cf.some(function (c) { return c.type === 'clash'; })) flags.push('already booked');
+      cf.filter(function (c) { return c.type === 'travel'; }).forEach(function (c) { flags.push('travel: ' + c.shift.venue + ' ' + prettyTime(c.shift.start) + '–' + prettyTime(c.shift.end)); });
+      if (ans === 'no') flags.push('said no');
+      var warn = [];
+      if (rel.score >= (ctx.threshold || 4)) warn.push('reliability ' + rel.score + ' (' + rel.drops + ' drops, ' + rel.noShows + ' no-shows)');
+      if (ans === '') warn.push('no answer');
+      var score = (ans === 'yes' ? 100 : ans === 'maybe' ? 60 : ans === '' ? 25 : 0) - (loads[p.id] || 0) * 6 - rel.score * 5;
+      var row = { personId: p.id, name: p.name, answer: ans || '—', load: loads[p.id] || 0, reliability: rel.score, score: score, flags: flags, warn: warn, current: p.id === shift.personId };
+      (flags.length ? other : good).push(row);
+    });
+    var by = function (a, b) { return b.score - a.score || a.load - b.load || (a.name < b.name ? -1 : 1); };
+    return { good: good.sort(by), other: other.sort(by) };
+  }
+
+  // ---------------------------------------------------------------- months
+
+  /** Weekly template -> shift rows for a month (skips ones that already exist). */
+  function generateMonth(venue, month, slots, existing, makeId, closures) {
+    var shut = {};
+    (closures || []).forEach(function (c) { if (c.venue === venue || c.venue === '*') shut[c.date] = 1; });
+    var y = +month.slice(0, 4), m = +month.slice(5, 7);
+    var first = dayNum(month + '-01'), last = dayNum(isoFromDayNum(Math.round(Date.UTC(y, m, 1) / 86400000) - 1));
+    var have = {};
+    (existing || []).forEach(function (s) { have[s.venue + '|' + s.date + '|' + s.position + '|' + fmtMin(toMin(s.start))] = 1; });
+    var out = [];
+    for (var d = first; d <= last; d++) {
+      var iso = isoFromDayNum(d), wd = weekday(iso);
+      if (shut[iso]) continue;
+      (slots || []).filter(function (t) { return t.venue === venue && norm(t.weekday) === norm(wd) && norm(t.active) !== 'no'; })
+        .sort(function (a, b) { return (+a.order || 0) - (+b.order || 0); })
+        .forEach(function (t) {
+          var key = venue + '|' + iso + '|' + t.position + '|' + fmtMin(toMin(t.start));
+          if (have[key]) return;
+          out.push({ id: makeId(), date: iso, venue: venue, eventId: '', role: t.role, position: t.position, start: t.start, end: t.end, personId: '', status: 'open', notes: '' });
+        });
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- hours
+
+  /** Scheduled vs actual per shift for a month; actualEnd overrides the finish. */
+  function hoursReport(month, shifts, peopleById) {
+    var rows = [];
+    (shifts || []).forEach(function (s) {
+      if (String(s.date).slice(0, 7) !== month || !s.personId || norm(s.status) === 'cancelled') return;
+      var sched = hours(s);
+      var actual = s.actualEnd ? hours({ date: s.date, start: s.start, end: s.actualEnd }) : sched;
+      rows.push({
+        id: s.id, date: s.date, venue: s.venue, eventId: s.eventId, position: s.position, person: (peopleById[s.personId] || {}).name || s.personId,
+        start: s.start, end: s.end, actualEnd: s.actualEnd || '', source: s.endSource || (s.actualEnd ? 'manual' : 'scheduled'),
+        scheduled: sched, actual: actual, overtime: Math.round((actual - sched) * 100) / 100,
+        check: !s.endSource || s.endSource === 'auto' || s.endSource === 'left venue'
+      });
+    });
+    return rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.venue < b.venue ? -1 : 1); });
+  }
+
+  return {
+    norm: norm, roleGroup: roleGroup, splitList: splitList, toMin: toMin, fmtMin: fmtMin, prettyTime: prettyTime,
+    dayNum: dayNum, isoFromDayNum: isoFromDayNum, weekday: weekday, prettyDate: prettyDate,
+    window: window_, hours: hours, overlaps: overlaps, indexBy: indexBy,
+    blockReason: blockReason, availability: availability, conflicts: conflicts,
+    reliability: reliability, noticeHours: noticeHours, rank: rank, generateMonth: generateMonth, hoursReport: hoursReport,
+    FAULT_REASONS: ['dropped', 'no-show', 'late', 'unapproved swap', 'left early'],
+    NO_FAULT_REASONS: ['venue change', 'venue cancelled', 'my call', 'approved swap', 'booking fix', 'cover arranged', 'new booking']
+  };
+})();
+
+if (typeof module !== 'undefined') module.exports = RL;

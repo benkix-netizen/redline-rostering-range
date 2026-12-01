@@ -1,0 +1,93 @@
+const makeEnv = require('./gas-mock.js');
+// Anonymised December data from the site preview (no real emails).
+const vm = require('vm'), fs = require('fs'); const box = { window: {} };
+vm.runInNewContext(fs.readFileSync(__dirname + '/../../hq/demo-data.js', 'utf8'), box);
+const seed = box.window.DEMO_DATA; seed.people = seed.people.filter(p => p.status === 'active'); seed.avail = seed.avail || [];
+const env = makeEnv(seed); let fails = 0;
+const ok = (c, m) => { if (!c) { fails++; console.log('FAIL', m); } else console.log('ok  ', m); };
+const K = { key: 'adminkey' };
+const linkParams = url => Object.fromEntries(new URL(url).searchParams);
+const linksIn = m => [...m.htmlBody.matchAll(/href="([^"]+script\/exec[^"]+)"/g)].map(x => x[1].replace(/&amp;/g, '&'));
+
+let r = env.post({ action: 'admin.bootstrap', key: 'nope' }); ok(!r.ok && /Not signed in/.test(r.error), 'admin needs key');
+r = env.post(Object.assign({ action: 'admin.bootstrap' }, K)); ok(r.ok && r.shifts.length === 34 && r.people.length === 25, 'bootstrap ' + (r.shifts||[]).length);
+
+// Replace without a reason is refused
+r = env.post(Object.assign({ action: 'admin.assign', shiftId: 'S0006', personId: 'P010' }, K)); ok(!r.ok && /reason/.test(r.error), 'reason required');
+// Clinton is blocked at LKF
+r = env.post(Object.assign({ action: 'admin.assign', shiftId: 'S0006', personId: 'P012', reason: 'dropped' }, K)); ok(!r.ok && /LKF/.test(r.error), 'access enforced: ' + r.error);
+// Lance drops 5 Dec, Sef covers
+env.mails.length = 0;
+r = env.post(Object.assign({ action: 'admin.assign', shiftId: 'S0006', personId: 'P010', reason: 'dropped', note: 'sick' }, K));
+ok(r.ok && r.log.fault === 'DJ' && r.log.faultPersonId === 'P008' && r.shift.notes === 'Covering for Lance', 'drop logged against Lance, notice ' + r.log.noticeHours + 'h');
+ok(env.mails.some(m => m.to === 'sef@example.com' && /booked/.test(m.subject)) && env.mails.some(m => m.to === 'lance@example.com'), 'emails to Sef + Lance');
+// Sef confirms via link
+const sefMail = env.mails.find(m => m.to === 'sef@example.com');
+let page = env.get(linkParams(linksIn(sefMail)[0])); ok(/Locked in/.test(page.html), 'confirm link works');
+let tampered = linkParams(linksIn(sefMail)[0]); tampered.s = 'S0001'; page = env.get(tampered); ok(/not valid/.test(page.html), 'tampered link rejected');
+
+// Cover request blast + first taker
+env.mails.length = 0;
+r = env.post(Object.assign({ action: 'admin.cover', shiftId: 'S0020', reason: 'no-show', note: 'test' }, K));
+ok(r.ok && r.emailed > 0, 'cover offered to ' + r.offered.join(', '));
+const offers = env.mails.filter(m => /Cover needed/.test(m.subject));
+page = env.get(linkParams(linksIn(offers[0])[0])); ok(/You're on/.test(page.html), 'first taker gets it');
+page = env.get(linkParams(linksIn(offers[1])[0])); ok(/already been covered/.test(page.html), 'second taker told it is filled');
+
+// DJ page + availability + swap + drop
+const mu = seed.people.find(p => p.name === 'Mu');
+r = env.post({ action: 'me.get', t: mu.token }); ok(r.ok && r.shifts.length >= 5 && r.months.length === 2 && r.slots.length > 0, 'me.get for Mu: ' + r.shifts.length + ' sets');
+r = env.post({ action: 'me.availability', t: mu.token, answers: [{ date: '2027-01-02', venue: 'LKF', position: 'Open', start: '20:30', answer: 'yes' }, { date: '2027-01-02', venue: 'LKF', position: 'Main', start: '22:00', answer: 'bogus' }] });
+ok(r.ok && r.saved === 1, 'availability saved (bad answer dropped)');
+r = env.post({ action: 'me.swap', t: mu.token, shiftId: 'S0001' }); ok(!r.ok, "can't swap someone else's set");
+env.mails.length = 0;
+r = env.post({ action: 'me.swap', t: mu.token, shiftId: 'S0025', toId: 'P006', note: 'family thing' }); ok(r.ok && env.mails[0].to === 'benki@redlineartistry.com', 'swap request emails admin');
+page = env.get(linkParams(linksIn(env.mails[0])[0])); ok(/approved/.test(page.html), 'approve swap from email');
+const sh = env.run("find_('Shifts','id','S0025')"); ok(sh.personId === 'P006', 'swap moved set to Nova');
+const lastLog = env.run("rows_('ChangeLog').slice(-1)[0]"); ok(lastLog.reason === 'approved swap' && lastLog.fault === '', 'approved swap is no-fault');
+
+// Checkout after the set
+env.mails.length = 0;
+env.setNow(new Date('2026-12-03T14:10:00Z')); // 1:10am Fri 4 Dec Melbourne
+env.run('tick()');
+const co = env.mails.filter(m => /Finished at/.test(m.subject)); ok(co.length === 1, 'one checkout email for the double after Thu sets: ' + co.map(m => m.subject).join(' | '));
+const lateUrl = linkParams(linksIn(co[0])[1]); page = env.get(lateUrl); ok(/What time/.test(page.html), 'late form');
+page = env.get(Object.assign({}, lateUrl, { t: '01:30' })); ok(/1:30am/.test(page.html), 'late time saved');
+const s2 = env.run("find_('Shifts','id','S0002')"); ok(s2.actualEnd === '01:30' && s2.endSource === 'confirmed', 'actualEnd recorded');
+const s1 = env.run("find_('Shifts','id','S0001')"); ok(s1.actualEnd === '23:00' && s1.endSource === 'confirmed', 'first half of double filled in');
+r = env.post(Object.assign({ action: 'admin.hours', month: '2026-12' }, K)); const h = r.rows.find(x => x.id === 'S0002'); ok(h && h.overtime === 0.5, 'hours report overtime 0.5');
+env.run('tick()'); ok(env.mails.filter(m => /Finished at/.test(m.subject)).length === 1, 'no double prompts');
+
+// Daily reminders + digest
+env.mails.length = 0; env.setNow(new Date('2026-12-03T23:00:00Z')); // 10am Fri 4 Dec
+env.run('daily()'); ok(env.mails.some(m => /Tomorrow/.test(m.subject)) && env.mails.some(m => /digest/.test(m.subject)), 'daily: reminders + digest (' + env.mails.length + ' mails)');
+
+// Generate January + events
+r = env.post(Object.assign({ action: 'admin.generate', venue: 'LKF', month: '2027-01' }, K)); ok(r.added > 20, 'generated Jan LKF: ' + r.added);
+r = env.post(Object.assign({ action: 'admin.saveEvent', event: { date: '2026-12-31', name: 'NYE', location: 'Spiegel Haus', area: 'CBD', brief: 'Open format' }, slots: [{ role: 'DJ', position: 'Open', start: '21:00', end: '23:00' }, { role: 'DJ', position: 'Countdown', start: '23:00', end: '01:00' }] }, K));
+ok(r.ok, 'event saved');
+const evShift = env.run("rows_('Shifts').filter(function(s){return s.venue==='EVENTS'})[0]");
+r = env.post(Object.assign({ action: 'admin.assign', shiftId: evShift.id, personId: 'P008' }, K)); ok(!r.ok && /spiegel/i.test(r.error), 'Lance blocked at Spiegel Haus');
+r = env.post(Object.assign({ action: 'admin.assign', shiftId: evShift.id, personId: 'P013' }, K)); ok(r.ok, 'Sonika booked for NYE');
+
+// Join + approve
+env.mails.length = 0;
+r = env.post({ action: 'join', profile: { name: 'DJ Test', email: 'test@x.com', roles: ['DJ'], venues: ['LKF'] }, files: [{ name: 'logo.png', type: 'image/png', data: 'data:image/png;base64,aGVsbG8=' }] });
+ok(r.ok && env.files.length === 1 && env.mails[0].to === 'benki@redlineartistry.com', 'join creates pending + saves file + emails admin');
+r = env.post({ action: 'join', profile: { name: 'DJ Test', email: 'test@x.com' } }); ok(!r.ok, 'duplicate join blocked');
+const pend = env.run("rows_('People').filter(function(p){return p.status==='pending'})[0]");
+r = env.post(Object.assign({ action: 'admin.approve', personId: pend.id, access: [{ venue: 'LKF', role: 'DJ' }] }, K)); ok(r.ok && env.mails.some(m => m.to === 'test@x.com'), 'approve sends welcome');
+
+// Decline far ahead = no fault; client + public
+const jan = env.run("rows_('Shifts').filter(function(s){return s.date==='2027-01-08'&&s.venue==='LKF'})[0]");
+env.post(Object.assign({ action: 'admin.assign', shiftId: jan.id, personId: 'P009' }, K));
+const clazMail = env.mails.slice(-1)[0]; page = env.get(linkParams(linksIn(clazMail)[1])); ok(/No worries/.test(page.html), 'decline 5 weeks ahead');
+const dl = env.run("rows_('ChangeLog').slice(-1)[0]"); ok(dl.reason === 'declined booking' && dl.fault === '', 'early decline is no-fault');
+r = env.post({ action: 'public.roster' }); ok(r.ok && r.lineup.length > 10 && !JSON.stringify(r).includes('@'), 'public roster has no emails');
+r = env.post({ action: 'client.get', code: seed.venues[0].clientCode }); ok(r.ok && r.lineup.every(x => x.venue === 'LKF'), 'client view LKF only');
+r = env.post({ action: 'client.get', code: 'wrong' }); ok(!r.ok, 'bad client code refused');
+
+// Reliability in suggestions
+const ctx = env.run('ctx_()'); const rel = env.ctx.RL.reliability('P008', ctx.log, ctx.nowLocalMin); ok(rel.drops === 1, 'Lance has 1 drop on record');
+console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
+process.exitCode = fails ? 1 : 0;

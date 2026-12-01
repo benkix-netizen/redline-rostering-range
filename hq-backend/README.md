@@ -1,0 +1,40 @@
+# REDLINE Roster
+
+The new roster system: one Google Sheet ("REDLINE Roster HQ") as the source of truth, an Apps Script backend that sends every email, and a website for you, the DJs, venue clients and the public.
+
+## What's where
+
+| Folder | What it is |
+| --- | --- |
+| `hq/` | The website (GitHub Pages). Runs as a preview with December data until `config.js` has the backend address. |
+| `hq-backend/apps-script/` | The backend. Paste these files into an Apps Script project. |
+| `hq-backend/tools/` | Local tests (`node tools/test-backend.js` runs the whole backend against December data). |
+
+## Pages
+
+- `#/desk?k=YOUR_KEY` – your booking desk: roster, events, people, changes and reliability, hours, setup.
+- `#/me?t=…` – each DJ's own page: sets, availability, profile. Sent in their emails.
+- `#/join` – sign-up link for new DJs, MCs and media.
+- `#/client?c=…` – a venue manager's lineup with a "request a change" box.
+- `#/` – public lineups.
+
+## Going live (about 15 minutes, needs you)
+
+1. **Share the sheet.** In Drive, share *REDLINE Roster HQ* with `benki@redlineartistry.com` as Editor.
+2. **Create the backend** signed in as `benki@redlineartistry.com`: go to script.google.com → New project, name it *REDLINE Roster*. Create one file per `.gs` file in `hq-backend/apps-script/` and paste each in. In Project settings tick "Show appsscript.json" and paste that file too.
+3. **Run `setup`** (pick it in the function menu → Run). Approve the permissions. It creates the triggers, the *ALL DJ ASSETS* and backup folders, and logs your private desk link.
+4. **Deploy:** Deploy → New deployment → Web app → Execute as *Me*, Who has access *Anyone* → Deploy.
+5. **Run `showApiUrl`** and send Claude the line it logs. Claude puts it in `hq/config.js` and makes the site live.
+6. **Run `importAvailability`** to copy December's answers from the LKF, NEO and Discovery sheets.
+7. Emails start in **test mode**: every email goes to you only, marked [TEST]. When you're happy, Project settings → Script properties → set `MAIL_MODE` to `live`.
+
+## Rules built in
+
+- Every change needs a reason. Red reasons (dropped, no-show, late, unapproved swap, left early) count against the DJ taken off; the rest don't.
+- Reliability score (last 6 months): drop with under 24h notice = 3, under 3 days = 2, otherwise 1; no-show = 5. Warning in the picker at 4+ (`OFFENDER_THRESHOLD`).
+- Declining a booking more than 7 days out (and before confirming) is free. Later than that it's a drop.
+- Venue/role access decides who can be booked where. Special events are open to anyone with the role, minus their "can't play at" list (e.g. Lance at Spiegel Haus).
+- Clash = overlapping sets. Travel warning = different areas less than 90 minutes apart (e.g. Discovery in Burwood then a CBD set).
+- After each set (or the last of back-to-back sets) the DJ gets a "Finished at…?" email. No answer after 36h → scheduled time used and flagged in Hours.
+- Daily 10am: tomorrow's reminders, your digest. 18th/22nd/25th: availability nudges for next month. Mondays: client lineups. Sundays: sheet backup.
+- Hand edits to the sheet show a warning and are logged as "manual edit, no reason".
