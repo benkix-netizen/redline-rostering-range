@@ -96,7 +96,7 @@ function ctx_() {
   return {
     people: rows_('People'), access: rows_('Access'), venues: rows_('Venues'), slots: rows_('Slots'),
     closures: rows_('Closures'), events: rows_('Events'), shifts: rows_('Shifts'), avail: rows_('Availability'),
-    log: log, requests: rows_('Requests'), nowLocalMin: now_().min, threshold: +prop_('OFFENDER_THRESHOLD', 4)
+    log: log, requests: rows_('Requests'), nowLocalMin: now_().min, threshold: +prop_('OFFENDER_THRESHOLD', 4), punctuality: punctuality_(now_())
   };
 }
 

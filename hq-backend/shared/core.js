@@ -216,7 +216,11 @@ var RL = (function () {
       var warn = [];
       if (rel.score >= (ctx.threshold || 4)) warn.push('reliability ' + rel.score + ' (' + rel.drops + ' drops, ' + rel.noShows + ' no-shows)');
       if (ans === '') warn.push('no answer');
-      var score = (ans === 'yes' ? 100 : ans === 'maybe' ? 60 : ans === '' ? 25 : 0) - (loads[p.id] || 0) * 6 - rel.score * 5;
+      // Late or missing availability for this month: offered only after on-time people.
+      var pm = ctx.punctuality && ctx.punctuality[p.id] && ctx.punctuality[p.id].months[month];
+      var lateAvail = pm && (pm.status === 'late' || pm.status === 'missing' || pm.status === 'overdue');
+      if (lateAvail) warn.push(pm.status === 'late' ? 'availability ' + pm.days + 'd late' : 'no availability sent');
+      var score = (ans === 'yes' ? 100 : ans === 'maybe' ? 60 : ans === '' ? 25 : 0) - (loads[p.id] || 0) * 6 - rel.score * 5 - (lateAvail ? 80 : 0);
       var row = { personId: p.id, name: p.name, answer: ans || '—', load: loads[p.id] || 0, reliability: rel.score, score: score, flags: flags, warn: warn, current: p.id === shift.personId };
       (flags.length ? other : good).push(row);
     });

@@ -71,7 +71,7 @@ function nudgeAvailability_(month, force, late) {
     if (p.status !== 'active' || !regular[p.id] || answered[p.id] || !p.email) return;
     var due = RL.prettyDate(RL.availDeadline(month, deadlineDay_()).date);
     if (send_(p.email, (late ? 'Late: ' : '') + 'Availability for ' + label, '<p>Hey ' + esc_(p.name) + ', ' +
-      (late ? 'your ' + label + ' availability was due ' + due + ' and is now late. Please send it today so the roster can be finished.' : 'the ' + label + ' roster is being put together. Availability is due <b>' + due + '</b>. Tap below — takes a minute.') + '</p>' +
+      (late ? 'your ' + label + ' availability was due ' + due + ' and is now late. The roster gets built from the answers I have, so anyone who hasn\'t sent theirs will only be offered sets that are still open after that. Please send it today.' : 'the ' + label + ' roster is being put together. Availability is due <b>' + due + '</b>. Tap below — takes a minute.') + '</p>' +
       button_(profileUrl_(p) + '&tab=avail', 'Give my availability'))) sent++;
   });
   if (force) mailAdmin_('Availability nudges sent', '<p>' + sent + ' people nudged for ' + label + '.</p>');

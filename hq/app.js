@@ -97,7 +97,7 @@
   function reload() { return api('admin.bootstrap', { key: deskKey }).then(function (r) { D = r; route_(); }); }
   function adm(action, body) { return api(action, Object.assign({ key: deskKey }, body)); }
 
-  function rctx() { return { people: D.people, access: D.access, avail: D.avail, shifts: D.shifts, log: D.log.map(function (l) { var c = Object.assign({}, l); c.at = +l.at; return c; }), venues: D.venues, events: D.events, nowLocalMin: D.now.min, threshold: D.threshold }; }
+  function rctx() { return { people: D.people, access: D.access, avail: D.avail, shifts: D.shifts, log: D.log.map(function (l) { var c = Object.assign({}, l); c.at = +l.at; return c; }), venues: D.venues, events: D.events, nowLocalMin: D.now.min, threshold: D.threshold, punctuality: D.punctuality }; }
   var pname = function (id) { var p = D.people.filter(function (x) { return x.id === id; })[0]; return p ? p.name : ''; };
   var venueName = function (code) { var v = D.venues.filter(function (x) { return x.code === code; })[0]; return v ? v.name : code; };
 
@@ -190,7 +190,7 @@
     };
     var html = '<h2>' + esc(RL.prettyDate(s.date)) + ' · ' + esc(e ? e.name : venueName(s.venue)) + '</h2><p class="muted">' + esc(s.position) + ' · ' + esc(timeRange(s)) + (cur ? ' · now <b>' + esc(cur) + '</b> (' + esc(s.status) + ')' : '') + '</p>' +
       (req ? '<div class="banner">' + esc(pname(req.fromId)) + ' ' + (req.type === 'drop' ? "can't make it" : 'asked to swap') + (req.note ? ': “' + esc(req.note) + '”' : '') + '. Pick a replacement below (reason “dropped” is preselected), or send a cover request to everyone free.</div>' : '') +
-      '<h3 style="margin-top:14px">Who should play?</h3><p class="small muted">Ranked by availability, then fewest sets this month, then reliability.</p>' +
+      '<h3 style="margin-top:14px">Who should play?</h3><p class="small muted">Ranked by availability, then fewest sets this month, then reliability. Anyone who sent this month’s availability late (or not at all) goes below everyone who was on time.</p>' +
       (r.good.length ? r.good.map(cand).join('') : '<p class="muted">Nobody free and allowed here — check the list below or send a cover request.</p>') +
       (r.other.length ? '<details style="margin-top:10px"><summary class="muted small">Show ' + r.other.length + ' more (blocked, booked or said no)</summary>' + r.other.map(cand).join('') + '</details>' : '') +
       '<div id="why"></div><label class="f" style="margin-top:12px">Note (optional)<input id="note" placeholder="e.g. sick, venue asked, split set"></label>' +

@@ -20,7 +20,8 @@ var Demo = (function () {
     D.log.push(row); return row;
   }
   function mail(to, what) { sent.push(to + ': ' + what); }
-  function ctx() { return { people: D.people, access: D.access, venues: D.venues, events: D.events, shifts: D.shifts, avail: D.avail, log: D.log.map(function (l) { var c = Object.assign({}, l); c.at = +l.at; return c; }), nowLocalMin: NOW.min, threshold: 4 }; }
+  function ctx() { return { people: D.people, access: D.access, venues: D.venues, events: D.events, shifts: D.shifts, avail: D.avail, log: D.log.map(function (l) { var c = Object.assign({}, l); c.at = +l.at; return c; }), nowLocalMin: NOW.min, threshold: 4,
+      punctuality: RL.punctuality(D.people, D.avail, ['2026-12', '2027-01'], 25, NOW.min, RL.expectedFor(D.access, D.venues, 25)) }; }
 
   function assign(shiftId, pid, reason, note, notify) {
     var s = by('id', shiftId, D.shifts); if (!s) throw new Error('Slot not found');

@@ -101,7 +101,7 @@ ok(!sonika || !sonika.months['2026-12'] || sonika.months['2026-12'].status !== '
 env.mails.length = 0; env.setNow(new Date('2026-12-17T23:00:00Z')); env.run('daily()');
 ok(env.mails.some(m => /^Availability for January 2027/.test(m.subject) && /due <b>Fri 25 Dec/.test(m.htmlBody)), 'nudge a week before the deadline');
 env.mails.length = 0; env.setNow(new Date('2026-12-25T23:00:00Z')); env.run('daily()');
-ok(env.mails.some(m => /^Late: Availability/.test(m.subject)), 'late nudge the day after');
+ok(env.mails.some(m => /^Late: Availability/.test(m.subject) && /only be offered sets that are still open/.test(m.htmlBody)), 'late nudge the day after, with the leftovers wording');
 env.mails.length = 0; env.setNow(new Date('2026-12-19T23:00:00Z')); env.run('daily()');
 ok(!env.mails.some(m => /Availability/.test(m.subject)), 'no nudge on other days');
 const meR = env.post({ action: 'me.get', t: seed.people.find(p => p.name === 'Mu').token }); ok(meR.deadlines && meR.punctuality, 'DJ page gets deadlines');
