@@ -156,5 +156,12 @@ r = env.post(Object.assign({ action: 'admin.bootstrap', from: '2027-02-01', to: 
 ok(!r.shifts.some(s => s.date === '2027-02-05' && s.status !== 'cancelled'), 'draft sets on a closed night removed');
 r = env.post(Object.assign({ action: 'admin.reopenNight', venue: 'LKF', date: '2027-02-05' }, K)); ok(r.ok, 'reopen');
 r = env.post(Object.assign({ action: 'admin.generate', venue: 'LKF', month: '2027-02' }, K)); ok(r.added === 3, 'reopened night gets its sets back from the template: ' + r.added);
+// Public holidays
+r = env.post(Object.assign({ action: 'admin.addNight', venue: 'LKF', date: '2027-03-07', like: 'Saturday' }, K));
+ok(r.ok && r.added === 3, 'long weekend Sunday gets Saturday sets: ' + r.added);
+r = env.post(Object.assign({ action: 'admin.addNight', venue: 'LKF', date: '2027-03-07', like: 'Saturday' }, K)); ok(r.added === 0, 'adding twice does nothing');
+r = env.post(Object.assign({ action: 'admin.setAflFriday', year: 2027, date: '2027-09-24' }, K)); ok(r.ok && r.overrides.afl2027 === '2027-09-24', 'AFL Friday saved');
+r = env.post(Object.assign({ action: 'admin.bootstrap' }, K)); ok(r.holidayOverrides.afl2027 === '2027-09-24', 'override reaches the desk');
+const RLx = env.ctx.RL; ok(RLx.phFlag({ date: '2026-12-31', start: '23:00', end: '01:00' }) === 'from midnight' && RLx.phFlag({ date: '2026-12-25', start: '19:00', end: '21:00' }) === 'yes' && RLx.phFlag({ date: '2026-12-31', start: '21:00', end: '23:00' }) === '', 'public holiday flags for hours');
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exitCode = fails ? 1 : 0;

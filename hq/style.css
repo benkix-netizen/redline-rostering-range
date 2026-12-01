@@ -139,3 +139,5 @@ details > summary::-webkit-details-marker { display: none; }
 .set.draft { border-left-style: dashed; }
 .set.draft.open { border-left-color: var(--amber); background: repeating-linear-gradient(-45deg, var(--panel2) 0 8px, #312a22 8px 16px); }
 .set.draft.open .who { color: var(--amber); }
+.hol { display: inline-block; font-size: 13px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--amber); color: var(--amber); }
+.hol.ph { border-color: var(--red); color: var(--red); }

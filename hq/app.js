@@ -59,6 +59,11 @@
   function escClose(e) { if (e.key === 'Escape') closeSheet(); }
   function closeSheet() { document.querySelectorAll('.scrim,.sheet').forEach(function (n) { n.remove(); }); document.removeEventListener('keydown', escClose); }
 
+  var HO = function () { return (D && D.holidayOverrides) || (ME && ME.holidayOverrides) || {}; };
+  function holPill(iso) {
+    var n = RL.nightInfo(iso, HO()); if (!n) return '';
+    return '<span class="hol' + (n.kind === 'holiday' ? ' ph' : '') + '">' + esc(n.label) + '</span>';
+  }
   var dayLabel = function (iso) { var p = RL.prettyDate(iso).split(' '); return { wd: RL.weekday(iso), d: p[1] + ' ' + p[2] }; };
   var timeRange = function (s) { return RL.prettyTime(s.start) + '–' + RL.prettyTime(s.end); };
   var monthName = function (m) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 1)).toLocaleString('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' }); };
@@ -118,7 +123,7 @@
     var month = deskWeek.slice(0, 7);
     var body = reqs + '<div class="week-bar"><h2>' + esc(RL.prettyDate(days[0])) + ' – ' + esc(RL.prettyDate(days[6])) + '</h2>' +
       '<button class="btn sm" data-wk="-7" aria-label="Previous week">‹ Prev</button><button class="btn sm" data-wk="0">This week</button><button class="btn sm" data-wk="7" aria-label="Next week">Next ›</button></div>' +
-      draftBanner(days) +
+      draftBanner(days) + longWeekendBanner() +
       '<div class="row spread" style="margin-bottom:6px"><div class="chips">' + vchips + '</div><div class="row"><button class="btn sm" id="closeN">Mark a night closed</button><button class="btn sm" id="gen">Create a month from the template</button><button class="btn sm" id="auto">Auto-fill a draft month</button></div></div>';
     var any = false;
     days.forEach(function (iso) {
@@ -138,7 +143,7 @@
       if (!lanes.length) return;
       any = true;
       var dl = dayLabel(iso);
-      body += '<section class="night" aria-label="' + esc(RL.prettyDate(iso)) + '"><div class="night-head"><span class="d">' + esc(dl.d) + '</span><span class="wd">' + esc(dl.wd) + '</span></div><div class="lanes">' + lanes.join('') + '</div></section>';
+      body += '<section class="night" aria-label="' + esc(RL.prettyDate(iso)) + '"><div class="night-head"><span class="d">' + esc(dl.d) + '</span><span class="wd">' + esc(dl.wd) + '</span>' + holPill(iso) + '</div><div class="lanes">' + lanes.join('') + '</div></section>';
     });
     if (!any) body += '<div class="empty">Nothing rostered this week. Use “Fill from the weekly template” to create the empty sets, or add an event.</div>';
     main.innerHTML = body;
@@ -150,9 +155,38 @@
     $('#gen', main).onclick = generateSheet;
     $('#auto', main).onclick = function () { autofillSheet(); };
     $('#closeN', main).onclick = function () { closeSheetFor(); };
+    main.querySelectorAll('[data-addnight]').forEach(function (b) { b.onclick = function () { var x = b.dataset.addnight.split('|'); adm('admin.addNight', { venue: x[0], date: x[1], like: x[2] }).then(function (r) { toast(r.added + ' draft sets added for ' + RL.prettyDate(x[1])); deskWeek = mondayOf(x[1]); return reload(); }).catch(fail); }; });
+    main.querySelectorAll('[data-dismiss]').forEach(function (b) { b.onclick = function () { var cur = store.get('dismissedNights') || ''; store.set('dismissedNights', cur + ',' + b.dataset.dismiss); deskRoster(main); }; });
     main.querySelectorAll('[data-reopen]').forEach(function (b) { b.onclick = function () { var x = b.dataset.reopen.split('|'); adm('admin.reopenNight', { venue: x[0], date: x[1] }).then(function () { toast('Reopened — create the month from the template again to add its sets back'); return reload(); }).catch(fail); }; });
     main.querySelectorAll('[data-pub]').forEach(function (b) { b.onclick = function () { publishSheet(b.dataset.pub); }; });
     main.querySelectorAll('[data-autofill]').forEach(function (b) { b.onclick = function () { autofillSheet(b.dataset.autofill); }; });
+  }
+
+  /** Big nights coming up (next 90 days) where a venue has nothing booked and isn't marked closed. */
+  function bigNights() {
+    var out = [], venues = D.venues.filter(function (v) { return v.code !== 'EVENTS' && v.active !== 'no'; });
+    var dismissed = (store.get('dismissedNights') || '').split(',');
+    for (var d = RL.dayNum(D.now.date); d <= RL.dayNum(D.now.date) + 90; d++) {
+      var iso = RL.isoFromDayNum(d), n = RL.nightInfo(iso, HO());
+      if (!n || n.kind !== 'eve') continue;
+      venues.forEach(function (v) {
+        if (dismissed.indexOf(v.code + '|' + iso) >= 0) return;
+        if (D.shifts.some(function (s) { return s.venue === v.code && s.date === iso && s.status !== 'cancelled'; })) return;
+        if (D.closures.some(function (c) { return c.venue === v.code && c.date === iso; })) return;
+        var tmplDays = {}; D.slots.forEach(function (t) { if (t.venue === v.code && t.active !== 'no') tmplDays[t.weekday] = 1; });
+        if (tmplDays[RL.weekday(iso)]) return; // a regular night — it'll be created with the month
+        out.push({ venue: v, iso: iso, info: n, like: tmplDays.Saturday ? 'Saturday' : Object.keys(tmplDays)[0] });
+      });
+    }
+    return out;
+  }
+  function longWeekendBanner() {
+    var b = bigNights(); if (!b.length) return '';
+    return '<details class="card" style="margin-bottom:14px"><summary class="row spread"><b>' + b.length + ' big night' + (b.length > 1 ? 's' : '') + ' coming up that ' + (b.length > 1 ? 'aren’t' : 'isn’t') + ' on the roster</b><span class="small muted">Next: ' + esc(RL.prettyDate(b[0].iso)) + ' · ' + esc(b[0].info.label) + ' ▾</span></summary><p class="small muted" style="margin-top:8px">Public holiday eves and long weekends on nights a venue doesn’t usually open. Add the sets (copied from that venue’s usual Saturday times, as a draft) or dismiss.</p><ul class="list">' +
+      b.slice(0, 8).map(function (x) {
+        var k = x.venue.code + '|' + x.iso;
+        return '<li class="row spread"><span><b>' + esc(RL.prettyDate(x.iso)) + '</b> · ' + esc(x.venue.name) + ' <span class="hol">' + esc(x.info.label) + '</span></span><span class="row"><button class="btn sm" data-addnight="' + esc(k + '|' + x.like) + '">Add ' + esc(x.like) + ' sets</button><button class="btn sm ghost" data-dismiss="' + esc(k) + '">Not opening</button></span></li>';
+      }).join('') + '</ul></details>';
   }
 
   /** Months with unpublished sets, in or after the week being viewed. */
@@ -176,6 +210,7 @@
       '<div class="grid3" style="margin-top:12px"><label class="f">Venue<select id="cv">' + venues.map(function (v) { return '<option value="' + esc(v.code) + '"' + (v.code === venue ? ' selected' : '') + '>' + esc(v.name) + '</option>'; }).join('') + '</select></label>' +
       '<label class="f">Date<input id="cd" type="date" value="' + esc(date || '') + '"></label><label class="f">Why (optional)<input id="cn" placeholder="e.g. Christmas Day"></label></div>' +
       '<div id="cwarn"></div><button class="btn go" id="cgo" style="margin-top:12px">Mark closed</button>' +
+      holidayShortcuts(venues) +
       (upcoming.length ? '<h3 style="margin-top:20px">Coming up</h3><ul class="list">' + upcoming.map(function (c) { return '<li class="row spread"><span>' + esc(RL.prettyDate(c.date)) + ' · ' + esc(venueNameOf(c.venue)) + (c.note && !/^closed$/i.test(c.note) ? ' <span class="muted">· ' + esc(c.note) + '</span>' : '') + '</span><button class="btn sm" data-ro="' + esc(c.venue + '|' + c.date) + '">Reopen</button></li>'; }).join('') + '</ul>' : ''), function (sh) {
       var warn = function () {
         var v = $('#cv', sh).value, d = $('#cd', sh).value;
@@ -187,8 +222,21 @@
       $('#cgo', sh).onclick = function () {
         adm('admin.closeNight', { venue: $('#cv', sh).value, date: $('#cd', sh).value, note: $('#cn', sh).value.trim() }).then(function (r) { closeSheet(); toast('Marked closed' + (r.removedSets.length ? ' — ' + r.removedSets.join(', ') + ' taken off' : '')); return reload(); }).catch(fail);
       };
+      sh.querySelectorAll('[data-qc]').forEach(function (b) { b.onclick = function () { var x = b.dataset.qc.split('|'); adm('admin.closeNight', { venue: x[0], date: x[1], note: x[2] }).then(function (r) { closeSheet(); toast(x[0] + ' closed ' + RL.prettyDate(x[1]) + (r.removedSets.length ? ' — ' + r.removedSets.join(', ') + ' taken off' : '')); return reload(); }).catch(fail); }; });
       sh.querySelectorAll('[data-ro]').forEach(function (b) { b.onclick = function () { var x = b.dataset.ro.split('|'); adm('admin.reopenNight', { venue: x[0], date: x[1] }).then(function () { closeSheet(); toast('Reopened — create the month from the template again to add its sets back'); return reload(); }).catch(fail); }; });
     });
+  }
+  function holidayShortcuts(venues) {
+    var y = +D.now.date.slice(0, 4), list = RL.vicHolidays(y, HO()).concat(RL.vicHolidays(y + 1, HO()))
+      .filter(function (h) { return h.date >= D.now.date && RL.dayNum(h.date) <= RL.dayNum(D.now.date) + 180; });
+    var tmpl = {}; D.slots.forEach(function (t) { if (t.active !== 'no') tmpl[t.venue + '|' + t.weekday] = 1; });
+    var rows = list.map(function (h) {
+      var open = venues.filter(function (v) { return tmpl[v.code + '|' + RL.weekday(h.date)] && !D.closures.some(function (c) { return c.venue === v.code && c.date === h.date; }); });
+      if (!open.length) return '';
+      return '<li class="row spread"><span>' + esc(RL.prettyDate(h.date)) + ' · ' + esc(h.name) + (h.expected ? ' <span class="small muted">(expected)</span>' : '') + '</span><span class="row">' +
+        open.map(function (v) { return '<button class="btn sm" data-qc="' + esc(v.code + '|' + h.date + '|' + h.name) + '">Close ' + esc(v.code) + '</button>'; }).join('') + '</span></li>';
+    }).join('');
+    return rows ? '<h3 style="margin-top:20px">Public holidays on your regular nights</h3><p class="small muted">Next 6 months, Victoria. Close any your venues won’t open.</p><ul class="list">' + rows + '</ul>' : '';
   }
   function venueNameOf(code) { var v = D.venues.filter(function (x) { return x.code === code; })[0]; return v ? v.name : code; }
 
@@ -482,18 +530,18 @@
       var rows = r.rows, flagged = rows.filter(function (x) { return x.check && x.date < D.now.date; });
       var byV = {}; rows.forEach(function (x) { var k = x.venue; byV[k] = byV[k] || { sched: 0, actual: 0 }; byV[k].sched += x.scheduled; byV[k].actual += x.actual; });
       main.innerHTML = '<div class="week-bar"><h2>Hours · ' + esc(monthName(hoursMonth)) + '</h2><button class="btn sm" data-m="-1">‹ Prev</button><button class="btn sm" data-m="1">Next ›</button><button class="btn sm" id="csv">Download CSV</button></div>' +
-        '<p class="muted">Finish times come from the “finished at?” email after each set. Rows marked “check” had no answer (the scheduled time was used) — those are the only ones to look at.</p>' +
+        '<p class="muted">Public holiday shows “yes” when the night itself is a holiday and “from midnight” when a set runs into one (e.g. New Year’s Eve), for holiday rates. Finish times come from the “finished at?” email after each set. Rows marked “check” had no answer (the scheduled time was used) — those are the only ones to look at.</p>' +
         '<div class="row" style="margin:10px 0 14px">' + Object.keys(byV).map(function (k) { return '<div class="card"><b>' + esc(venueName(k)) + '</b><br><span class="num">' + byV[k].actual.toFixed(2) + ' h</span> <span class="muted small">(' + byV[k].sched.toFixed(2) + ' scheduled)</span></div>'; }).join('') + '</div>' +
         (flagged.length ? '<div class="banner">' + flagged.length + ' finish time' + (flagged.length > 1 ? 's' : '') + ' to check.</div>' : '') +
-        '<div class="scroll-x card"><table><tr><th>Date</th><th>Venue</th><th>Who</th><th>Set</th><th>Finished</th><th>Hours</th><th>Over</th><th></th></tr>' + rows.map(function (x) {
+        '<div class="scroll-x card"><table><tr><th>Date</th><th>Venue</th><th>Who</th><th>Set</th><th>Finished</th><th>Hours</th><th>Over</th><th>Public holiday</th><th></th></tr>' + rows.map(function (x) {
           return '<tr><td>' + esc(RL.prettyDate(x.date)) + '</td><td>' + esc(x.venue) + '</td><td>' + esc(x.person) + '</td><td>' + esc(RL.prettyTime(x.start) + '–' + RL.prettyTime(x.end)) + '</td>' +
-            '<td>' + esc(x.actualEnd ? RL.prettyTime(x.actualEnd) : '') + ' <span class="small muted">' + esc(x.source) + '</span></td><td>' + x.actual.toFixed(2) + '</td><td class="' + (x.overtime > 0 ? 'warn' : '') + '">' + (x.overtime ? x.overtime.toFixed(2) : '') + '</td>' +
+            '<td>' + esc(x.actualEnd ? RL.prettyTime(x.actualEnd) : '') + ' <span class="small muted">' + esc(x.source) + '</span></td><td>' + x.actual.toFixed(2) + '</td><td class="' + (x.overtime > 0 ? 'warn' : '') + '">' + (x.overtime ? x.overtime.toFixed(2) : '') + '</td><td class="' + (x.publicHoliday ? 'bad' : '') + '">' + esc(x.publicHoliday) + '</td>' +
             '<td>' + (x.check && x.date < D.now.date ? '<button class="btn sm" data-open="' + x.id + '">check</button>' : '') + '</td></tr>';
         }).join('') + '</table></div>';
       main.querySelectorAll('[data-m]').forEach(function (b) { b.onclick = function () { hoursMonth = addMonths(hoursMonth, +b.dataset.m); deskHours(main); }; });
       main.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { slotSheet(b.dataset.open); }; });
       $('#csv', main).onclick = function () {
-        var lines = [['Date', 'Venue', 'Who', 'Position', 'Start', 'Scheduled end', 'Actual end', 'Source', 'Scheduled h', 'Actual h', 'Overtime h']].concat(rows.map(function (x) { return [x.date, x.venue, x.person, x.position, x.start, x.end, x.actualEnd, x.source, x.scheduled, x.actual, x.overtime]; }));
+        var lines = [['Date', 'Venue', 'Who', 'Position', 'Start', 'Scheduled end', 'Actual end', 'Source', 'Scheduled h', 'Actual h', 'Overtime h', 'Public holiday']].concat(rows.map(function (x) { return [x.date, x.venue, x.person, x.position, x.start, x.end, x.actualEnd, x.source, x.scheduled, x.actual, x.overtime, x.publicHoliday]; }));
         var blob = new Blob([lines.map(function (l) { return l.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(','); }).join('\n')], { type: 'text/csv' });
         var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'hours-' + hoursMonth + '.csv'; a.click();
       };
@@ -508,6 +556,7 @@
         return '<div class="card stack" style="margin-top:12px" data-venue="' + esc(v.code) + '"><h3>' + esc(v.name) + '</h3><div class="grid3"><label class="f">Area (travel checks)<input data-k="area" value="' + esc(v.area) + '"></label><label class="f">Client name<input data-k="clientName" value="' + esc(v.clientName) + '"></label><label class="f">Client email<input data-k="clientEmail" value="' + esc(v.clientEmail) + '"></label></div>' +
           '<div class="row"><button class="btn sm go" data-save>Save</button>' + (v.clientCode ? '<button class="btn sm" data-copy="' + esc(v.clientCode) + '">Copy client link</button>' : '') + '<button class="btn sm" data-lineup>Email next week’s lineup now</button></div></div>';
       }).join('') +
+      aflBox() +
       '<h2 style="margin-top:28px">Messages</h2><div class="row" style="margin-top:8px"><button class="btn" id="nudge">Nudge everyone missing next month’s availability</button><button class="btn" id="test">Send me a test email</button></div>' +
       '<h2 style="margin-top:28px">Sign out</h2><p class="muted">Removes the desk key from this browser.</p><button class="btn" id="out">Sign out of the desk</button>';
     main.querySelectorAll('[data-venue]').forEach(function (card) {
@@ -516,9 +565,19 @@
       var c = $('[data-copy]', card); if (c) c.onclick = function () { copy(siteBase() + '#/client?c=' + c.dataset.copy); };
       $('[data-lineup]', card).onclick = function () { var f = D.now.date; adm('admin.sendLineup', { venue: code, from: f, to: RL.isoFromDayNum(RL.dayNum(f) + 7) }).then(function (r) { toast(r.sent ? 'Lineup emailed' : 'Add a client email first'); }).catch(fail); };
     });
+    main.querySelectorAll('[data-afl]').forEach(function (i) { i.onchange = function () { adm('admin.setAflFriday', { year: i.dataset.afl, date: i.value }).then(function () { toast('Saved'); return reload(); }).catch(fail); }; });
     $('#nudge', main).onclick = function () { adm('admin.nudge', { month: addMonths(D.now.date.slice(0, 7), 1) }).then(function (r) { toast(r.sent + ' people nudged'); }).catch(fail); };
     $('#test', main).onclick = function () { adm('admin.mailTest', {}).then(function (r) { toast(r.sent ? 'Test email sent' : 'Preview mode: no emails'); }).catch(fail); };
     $('#out', main).onclick = function () { store.set('key', ''); D = null; location.hash = '#/'; };
+  }
+
+  function aflBox() {
+    var y = +D.now.date.slice(0, 4), yrs = [y, y + 1];
+    return '<h2 style="margin-top:28px">Public holidays</h2><p class="muted">Victorian public holidays are worked out automatically. The AFL Grand Final Friday isn’t set until the AFL draw is out, so it’s assumed to be the last Friday of September — set the real date here once it’s announced.</p>' +
+      yrs.map(function (yr) {
+        var h = RL.vicHolidays(yr, HO()).filter(function (x) { return /AFL/.test(x.name); })[0];
+        return '<div class="row" style="margin-top:8px"><span style="min-width:200px">AFL Grand Final Friday ' + yr + '</span><input type="date" class="in" style="width:auto;margin:0" data-afl="' + yr + '" value="' + esc(h.date) + '"><span class="small ' + (h.expected ? 'warn' : 'good') + '">' + (h.expected ? 'expected' : 'confirmed') + '</span></div>';
+      }).join('');
   }
 
   // ================================================================ DJ PAGE
@@ -608,7 +667,7 @@
       '<div class="row" style="margin:8px 0 4px"><button class="btn sm" id="ally">Yes to everything unanswered</button></div>' +
       (nights.length ? nights.map(function (n) {
         var dl = dayLabel(n.iso);
-        return '<section class="night"><div class="night-head"><span class="d">' + esc(dl.d) + '</span><span class="wd">' + esc(dl.wd) + '</span></div>' +
+        return '<section class="night"><div class="night-head"><span class="d">' + esc(dl.d) + '</span><span class="wd">' + esc(dl.wd) + '</span>' + holPill(n.iso) + '</div>' +
           groupVenues(n.slots, n.iso).map(function (g) {
             return '<div class="lane" style="margin-top:8px"><div class="lane-name">' + esc(vname(g.venue)) + '</div>' + g.slots.map(function (s) { var k = n.iso + '|' + s.venue + '|' + s.position; return '<div class="row spread" style="padding:7px 0;border-top:1px solid var(--line)"><span><b class="num">' + esc(RL.prettyTime(s.start)) + '–' + esc(RL.prettyTime(s.end)) + '</b> <span class="muted">' + esc(s.position) + '</span></span>' + seg(k + '|' + s.start + '|' + s.role, answers[k]) + '</div>'; }).join('') + '</div>';
           }).join('') +
@@ -700,7 +759,7 @@
     if (!dates.length) return '<div class="empty">Nothing on the roster yet.</div>';
     return dates.map(function (d) {
       var dl = dayLabel(d);
-      return '<section class="night"><div class="night-head"><span class="d">' + esc(dl.d) + '</span><span class="wd">' + esc(dl.wd) + '</span></div><div class="strip">' +
+      return '<section class="night"><div class="night-head"><span class="d">' + esc(dl.d) + '</span><span class="wd">' + esc(dl.wd) + '</span>' + holPill(d) + '</div><div class="strip">' +
         by[d].sort(function (a, b) { return RL.window(a)[0] - RL.window(b)[0]; }).map(function (r) {
           return '<div class="set ' + (r.name ? (r.confirmed ? 'confirmed' : 'assigned') : 'open') + '" style="cursor:default"><span class="t">' + esc(RL.prettyTime(r.start)) + '<br>' + esc(RL.prettyTime(r.end)) + '</span><span class="who">' + esc(r.name || 'TBC') +
             '<span class="pos">' + esc(r.event ? r.event + ' @ ' + r.location : (showVenue ? r.venue + ' · ' : '') + r.position) + '</span></span><span class="st">' + (r.confirmed ? '<span class="good">✓</span>' : '') + '</span></div>';

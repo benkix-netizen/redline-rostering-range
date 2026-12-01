@@ -36,6 +36,15 @@ The new roster system: one Google Sheet ("REDLINE Roster HQ") as the source of t
 3. Check it over and change anything by tapping a set — no reasons needed while it's a draft.
 4. **Publish**. Each DJ gets one email listing all their sets with a single "Confirm all" button. From then on, changes need a reason and email the people affected.
 
+## Public holidays
+
+Victorian public holidays are worked out automatically (Easter, King's Birthday, Melbourne Cup, Christmas/Boxing Day substitutes, etc. — checked against business.vic.gov.au for 2027). The AFL Grand Final Friday is assumed to be the last Friday of September until you set the real date in Setup.
+
+- Nights are labelled on the roster, DJs' availability pages and lineups: public holiday, the night before one, long-weekend Sunday/Thursday, Christmas Eve, New Year's Eve.
+- "Big nights" list on the Roster tab: holiday eves on nights a venue doesn't usually open, with one tap to add sets (copied from that venue's Saturday times) or dismiss.
+- "Mark a night closed" lists public holidays on your regular nights for the next 6 months with one-tap Close buttons.
+- Hours report has a Public holiday column ("yes", or "from midnight" when a set runs into one) for holiday rates.
+
 ## Rules built in
 
 - Every change needs a reason. Red reasons (dropped, no-show, late, unapproved swap, left early) count against the DJ taken off; the rest don't.

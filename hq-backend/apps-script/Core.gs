@@ -256,7 +256,7 @@ var RL = (function () {
   // ---------------------------------------------------------------- hours
 
   /** Scheduled vs actual per shift for a month; actualEnd overrides the finish. */
-  function hoursReport(month, shifts, peopleById) {
+  function hoursReport(month, shifts, peopleById, overrides) {
     var rows = [];
     (shifts || []).forEach(function (s) {
       if (String(s.date).slice(0, 7) !== month || !s.personId || norm(s.status) === 'cancelled') return;
@@ -266,7 +266,8 @@ var RL = (function () {
         id: s.id, date: s.date, venue: s.venue, eventId: s.eventId, position: s.position, person: (peopleById[s.personId] || {}).name || s.personId,
         start: s.start, end: s.end, actualEnd: s.actualEnd || '', source: s.endSource || (s.actualEnd ? 'manual' : 'scheduled'),
         scheduled: sched, actual: actual, overtime: Math.round((actual - sched) * 100) / 100,
-        check: !s.endSource || s.endSource === 'auto' || s.endSource === 'left venue'
+        check: !s.endSource || s.endSource === 'auto' || s.endSource === 'left venue',
+        publicHoliday: phFlag(s, overrides)
       });
     });
     return rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.venue < b.venue ? -1 : 1); });
@@ -394,12 +395,99 @@ var RL = (function () {
     return { picks: picks, left: left };
   }
 
+  /** 'yes' if the set's night is a public holiday, 'from midnight' if it runs into one, else ''. */
+  function phFlag(s, overrides) {
+    var n = nightInfo(s.date, overrides);
+    if (n && n.kind === 'holiday') return 'yes';
+    var w = window_(s), nextDay = (dayNum(s.date) + 1) * DAY;
+    if (n && n.kind === 'eve' && w[1] > nextDay) return 'from midnight';
+    return '';
+  }
+
+  /** Sets for an extra night (e.g. a long-weekend Sunday), copied from another weekday's template. */
+  function nightFromTemplate(venue, date, likeWeekday, slots, existing, makeId) {
+    var have = {}; (existing || []).forEach(function (s) { if (s.venue === venue && s.date === date && norm(s.status) !== 'cancelled') have[s.position + '|' + s.start] = 1; });
+    return (slots || []).filter(function (t) { return t.venue === venue && norm(t.weekday) === norm(likeWeekday) && norm(t.active) !== 'no'; })
+      .sort(function (a, b) { return (+a.order || 0) - (+b.order || 0); })
+      .filter(function (t) { return !have[t.position + '|' + t.start]; })
+      .map(function (t) { return { id: makeId(), date: date, venue: venue, eventId: '', role: t.role, position: t.position, start: t.start, end: t.end, personId: '', status: 'open', notes: '' }; });
+  }
+
+  // ---------------------------------------------------------------- Victorian public holidays
+
+  function easterSunday(y) { // Anonymous Gregorian algorithm
+    var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3),
+      h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+      mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1;
+    return y + '-' + pad(mo) + '-' + pad(da);
+  }
+  function nthWeekday(y, m, wd, n) { // n-th weekday (0=Sun) of month m (1-12); n=-1 for last
+    if (n > 0) { var first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); return y + '-' + pad(m) + '-' + pad(1 + ((wd - first + 7) % 7) + (n - 1) * 7); }
+    var lastD = new Date(Date.UTC(y, m, 0)), back = (lastD.getUTCDay() - wd + 7) % 7;
+    return y + '-' + pad(m) + '-' + pad(lastD.getUTCDate() - back);
+  }
+  var _hol = {};
+  /**
+   * Victorian public holidays for a year, following the Public Holidays Act
+   * (checked against business.vic.gov.au for 2027). The AFL Grand Final
+   * Friday isn't fixed until the AFL draw is out: it's taken as the last
+   * Friday of September and marked expected unless `overrides` gives it.
+   */
+  function vicHolidays(y, overrides) {
+    var key = y + JSON.stringify(overrides || {});
+    if (_hol[key]) return _hol[key];
+    var list = [], has = {};
+    var add = function (d, name, extra) { list.push(Object.assign({ date: d, name: name }, extra || {})); has[d] = 1; };
+    var wd = function (iso) { return new Date(dayNum(iso) * 86400000).getUTCDay(); };
+    var plus = function (iso, n) { return isoFromDayNum(dayNum(iso) + n); };
+    var nextFree = function (iso) { var d = plus(iso, 1); while (wd(d) === 0 || wd(d) === 6 || has[d]) d = plus(d, 1); return d; };
+    var ny = y + '-01-01'; add(ny, "New Year's Day"); if (wd(ny) === 0 || wd(ny) === 6) add(nextFree(ny), "New Year's Day holiday");
+    var au = y + '-01-26'; if (wd(au) === 0 || wd(au) === 6) add(nextFree(au), 'Australia Day holiday'); else add(au, 'Australia Day');
+    add(nthWeekday(y, 3, 1, 2), 'Labour Day');
+    var es = easterSunday(y);
+    add(plus(es, -2), 'Good Friday'); add(plus(es, -1), 'Easter Saturday'); add(es, 'Easter Sunday'); add(plus(es, 1), 'Easter Monday');
+    add(y + '-04-25', 'Anzac Day');
+    add(nthWeekday(y, 6, 1, 2), "King's Birthday");
+    var gf = overrides && overrides['afl' + y];
+    if (gf) add(gf, 'AFL Grand Final Friday'); else add(nthWeekday(y, 9, 5, -1), 'AFL Grand Final Friday', { expected: true });
+    add(nthWeekday(y, 11, 2, 1), 'Melbourne Cup Day');
+    var xm = y + '-12-25', bx = y + '-12-26';
+    add(xm, 'Christmas Day'); add(bx, 'Boxing Day');
+    if (wd(xm) === 0 || wd(xm) === 6) add(nextFree(xm), 'Christmas Day holiday');
+    if (wd(bx) === 0 || wd(bx) === 6) add(nextFree(bx), 'Boxing Day holiday');
+    list.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    _hol[key] = list;
+    return list;
+  }
+
+  /**
+   * What kind of night a date is: a public holiday, the night before one
+   * (a big going-out night, e.g. a long-weekend Sunday) or New Year's Eve.
+   * Returns null for ordinary nights.
+   */
+  function nightInfo(iso, overrides) {
+    var y = +iso.slice(0, 4);
+    var all = vicHolidays(y, overrides).concat(vicHolidays(y + 1, overrides).slice(0, 2));
+    var on = all.filter(function (h) { return h.date === iso; })[0];
+    var tmr = isoFromDayNum(dayNum(iso) + 1);
+    var next = all.filter(function (h) { return h.date === tmr; })[0];
+    var wd = weekday(iso);
+    if (next && !on) {
+      var lbl = iso.slice(5) === '12-31' ? "New Year's Eve" : iso.slice(5) === '12-24' ? 'Christmas Eve' :
+        wd === 'Sunday' ? 'Long weekend Sunday · ' + next.name + ' tomorrow' :
+        wd === 'Thursday' ? 'Long weekend Thursday · ' + next.name + ' tomorrow' : 'Night before ' + next.name;
+      return { kind: 'eve', label: lbl + (next.expected ? ' (expected)' : ''), holiday: next, longWeekend: wd === 'Sunday' || wd === 'Thursday' };
+    }
+    if (on) return { kind: 'holiday', label: 'Public holiday: ' + on.name + (on.expected ? ' (expected — confirm when the AFL draw is out)' : '') + (next ? ' · ' + next.name + ' tomorrow' : ''), holiday: on };
+    return null;
+  }
+
   return {
     norm: norm, roleGroup: roleGroup, splitList: splitList, toMin: toMin, fmtMin: fmtMin, prettyTime: prettyTime,
     dayNum: dayNum, isoFromDayNum: isoFromDayNum, weekday: weekday, prettyDate: prettyDate,
     window: window_, hours: hours, overlaps: overlaps, indexBy: indexBy,
     blockReason: blockReason, availability: availability, conflicts: conflicts,
-    reliability: reliability, noticeHours: noticeHours, stampMin: stampMin, availDeadline: availDeadline, punctuality: punctuality, expectedFor: expectedFor, recentMonths: recentMonths, rank: rank, autofill: autofill, generateMonth: generateMonth, hoursReport: hoursReport,
+    reliability: reliability, noticeHours: noticeHours, stampMin: stampMin, availDeadline: availDeadline, punctuality: punctuality, expectedFor: expectedFor, recentMonths: recentMonths, vicHolidays: vicHolidays, nightInfo: nightInfo, phFlag: phFlag, nightFromTemplate: nightFromTemplate, easterSunday: easterSunday, rank: rank, autofill: autofill, generateMonth: generateMonth, hoursReport: hoursReport,
     FAULT_REASONS: ['dropped', 'no-show', 'late', 'unapproved swap', 'left early'],
     NO_FAULT_REASONS: ['venue change', 'venue cancelled', 'my call', 'approved swap', 'booking fix', 'cover arranged', 'new booking']
   };

@@ -7,7 +7,8 @@ var DEFAULTS = {
   SITE_URL: 'https://benkix-netizen.github.io/redline-rostering-range/hq/',
   OFFENDER_THRESHOLD: '4',
   AVAIL_DEADLINE_DAY: '25',
-  AVAIL_TRACK_FROM: '2026-12',  // first month late availability is tracked (earlier months weren't in this system)   // availability for a month is due on this day of the month before
+  AVAIL_TRACK_FROM: '2026-12',
+  HOLIDAY_OVERRIDES: '{}',      // e.g. {"afl2027":"2027-09-24"} once the AFL confirms Grand Final Friday  // first month late availability is tracked (earlier months weren't in this system)   // availability for a month is due on this day of the month before
   MAIL_MODE: 'test',           // 'test' sends every email to you only; switch to 'live' when happy
   LEGACY_LKF: '18k60OYTIlCBkWXOLs4rSb-NsxnWrjwNsQlfjnWpqZwA',
   LEGACY_NEO: '1hw_Pa2fzNC18LoXNs2BPZA1caFtNi2-gxE7wYj9AhXs',

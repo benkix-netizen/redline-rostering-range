@@ -56,9 +56,11 @@ function route_(b) {
     case 'admin.approve': return approve_(b.personId, b.access);
     case 'admin.saveVenue': return saveVenue_(b.venue);
     case 'admin.saveSlots': replaceWhere_('Slots', function (r) { return r.venue === b.venue; }, b.slots || []); return {};
+    case 'admin.addNight': return addNight_(b.venue, b.date, b.like, by);
+    case 'admin.setAflFriday': { var o = holidayOverrides_(); if (b.date) o['afl' + b.year] = b.date; else delete o['afl' + b.year]; PropertiesService.getScriptProperties().setProperty('HOLIDAY_OVERRIDES', JSON.stringify(o)); return { overrides: o }; }
     case 'admin.closeNight': return closeNight_(b.venue, b.date, b.note, by);
     case 'admin.reopenNight': return reopenNight_(b.venue, b.date, by);
-    case 'admin.hours': return { rows: RL.hoursReport(b.month, rows_('Shifts'), RL.indexBy(rows_('People'), 'id')) };
+    case 'admin.hours': return { rows: RL.hoursReport(b.month, rows_('Shifts'), RL.indexBy(rows_('People'), 'id'), holidayOverrides_()) };
     case 'admin.sendLineup': return { sent: sendLineup_(b.venue, b.from, b.to) };
     case 'admin.nudge': return { sent: nudgeAvailability_(b.month, true) };
     case 'admin.mailTest': return { sent: mailAdmin_('Roster email test', '<p>If you can read this, roster emails work.</p>') };
@@ -67,6 +69,16 @@ function route_(b) {
 }
 
 function deadlineDay_() { return +prop_('AVAIL_DEADLINE_DAY', 25); }
+function holidayOverrides_() { try { return JSON.parse(prop_('HOLIDAY_OVERRIDES', '{}')); } catch (e) { return {}; } }
+
+function addNight_(venue, date, like, by) {
+  var made = RL.nightFromTemplate(venue, date, like, rows_('Slots'), rows_('Shifts'), function () { return newId_('S'); });
+  var n = now_().iso; made.forEach(function (s) { s.updatedAt = n; });
+  appendMany_('Shifts', made);
+  replaceWhere_('Closures', function (c) { return c.venue === venue && c.date === date; }, []);
+  if (made.length) logChange_({ action: 'extra night', reason: 'new booking', note: venue + ' ' + RL.prettyDate(date) + ': ' + made.length + ' draft sets (' + like + ' times)', by: by });
+  return { added: made.length };
+}
 
 /** On-time / late / missing availability per person, last 6 months + next month. */
 function trackedMonths_(n) {
@@ -85,7 +97,7 @@ function bootstrap_(b) {
   var inRange = function (r) { return r.date >= from && r.date <= to; };
   var log = rows_('ChangeLog');
   return {
-    now: n, from: from, to: to, siteUrl: prop_('SITE_URL', ''), threshold: +prop_('OFFENDER_THRESHOLD', 4), deadlineDay: deadlineDay_(),
+    now: n, from: from, to: to, siteUrl: prop_('SITE_URL', ''), threshold: +prop_('OFFENDER_THRESHOLD', 4), deadlineDay: deadlineDay_(), holidayOverrides: holidayOverrides_(),
     punctuality: punctuality_(n), punctualityMonths: trackedMonths_(n),
     people: rows_('People').map(strip_), access: rows_('Access').map(strip_), venues: rows_('Venues').map(strip_),
     slots: rows_('Slots').map(strip_), closures: rows_('Closures').map(strip_), events: rows_('Events').map(strip_),
@@ -116,7 +128,7 @@ function meRoute_(a, b, p) {
       shifts: mine.map(strip_), team: team, venues: rows_('Venues').filter(function (v) { return vset[v.code]; }).map(function (v) { return { code: v.code, name: v.name }; }),
       access: myVenues.map(strip_), slots: rows_('Slots').filter(function (s) { return vset[s.venue] && RL.norm(s.active) !== 'no' && myVenues.some(function (x) { return x.venue === s.venue && RL.roleGroup(x.role) === RL.roleGroup(s.role); }); }).map(strip_),
       closures: rows_('Closures').filter(function (c) { return vset[c.venue]; }).map(strip_),
-      months: [m0, m1], today: today, deadlines: [m0, m1].map(function (m) { return RL.availDeadline(m, deadlineDay_()).date; }),
+      holidayOverrides: holidayOverrides_(), months: [m0, m1], today: today, deadlines: [m0, m1].map(function (m) { return RL.availDeadline(m, deadlineDay_()).date; }),
       punctuality: (punctuality_(n)[p.id] || {}),
       answers: rows_('Availability').filter(function (x) { return x.personId === p.id && x.date >= today; }).map(strip_),
       events: upcomingEvents.map(function (e) { return { id: e.id, date: e.date, name: e.name, location: e.location, brief: e.brief }; }),

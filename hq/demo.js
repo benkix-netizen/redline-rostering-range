@@ -10,6 +10,7 @@ var Demo = (function () {
   var by = function (k, v, list) { return list.filter(function (r) { return r[k] === v; })[0]; };
   var name = function (pid) { var p = by('id', pid, D.people); return p ? p.name : ''; };
   var sent = [];
+  var HO = {};
 
   function log(o) {
     var isFault = RL.FAULT_REASONS.indexOf(RL.norm(o.reason)) >= 0;
@@ -44,7 +45,7 @@ var Demo = (function () {
   var A = {
     'admin.bootstrap': function () {
       var months = RL.recentMonths(NOW.date, 7).filter(function (m) { return m >= '2026-12'; });
-      return { now: NOW, siteUrl: location.href.split('#')[0], threshold: 4, deadlineDay: 25, punctualityMonths: months,
+      return { now: NOW, siteUrl: location.href.split('#')[0], threshold: 4, deadlineDay: 25, holidayOverrides: HO, punctualityMonths: months,
         punctuality: RL.punctuality(D.people.filter(function (p) { return p.id !== 'P001'; }), D.avail, months, 25, NOW.min, RL.expectedFor(D.access, D.venues, 25)), people: D.people, access: D.access, venues: D.venues, slots: D.slots, closures: D.closures,
         events: D.events, shifts: D.shifts, avail: D.avail, log: D.log, requests: D.requests.filter(function (r) { return r.status === 'open'; }) };
     },
@@ -81,6 +82,12 @@ var Demo = (function () {
       res.picks.forEach(function (pk) { var s = by('id', pk.shiftId, D.shifts); s.personId = pk.personId; s.status = 'assigned'; });
       return { filled: res.picks.length, left: res.left.length, picks: res.picks, leftIds: res.left };
     },
+    'admin.addNight': function (b) {
+      var made = RL.nightFromTemplate(b.venue, b.date, b.like, D.slots, D.shifts, function () { return id('S'); });
+      D.shifts = D.shifts.concat(made); D.closures = D.closures.filter(function (c) { return !(c.venue === b.venue && c.date === b.date); });
+      return { added: made.length };
+    },
+    'admin.setAflFriday': function (b) { HO['afl' + b.year] = b.date; return { overrides: HO }; },
     'admin.closeNight': function (b) {
       if (!b.venue || !b.date) throw new Error('Pick a venue and a date');
       if (!D.closures.some(function (c) { return c.venue === b.venue && c.date === b.date; })) D.closures.push({ venue: b.venue, date: b.date, note: b.note || 'Closed' });
@@ -113,7 +120,7 @@ var Demo = (function () {
     },
     'admin.approve': function (b) { var p = by('id', b.personId, D.people); p.status = 'active'; if (b.access) A['admin.savePerson']({ person: { id: p.id }, access: b.access }); mail(p.name, 'welcome'); return { person: p }; },
     'admin.saveVenue': function (b) { var v = by('code', b.venue.code, D.venues); Object.assign(v, b.venue); if (!v.clientCode) v.clientCode = 'demo-' + v.code.toLowerCase(); return { venue: v }; },
-    'admin.hours': function (b) { return { rows: RL.hoursReport(b.month, D.shifts, RL.indexBy(D.people, 'id')) }; },
+    'admin.hours': function (b) { return { rows: RL.hoursReport(b.month, D.shifts, RL.indexBy(D.people, 'id'), HO) }; },
     'admin.sendLineup': function () { return { sent: 0 }; },
     'admin.nudge': function () { return { sent: 0 }; },
     'admin.mailTest': function () { return { sent: false }; },
@@ -126,7 +133,7 @@ var Demo = (function () {
       var vs = {}; acc.forEach(function (a) { vs[a.venue] = 1; });
       return { person: p, shifts: mine, team: team, venues: D.venues.filter(function (v) { return vs[v.code]; }), access: acc,
         slots: D.slots.filter(function (s) { return vs[s.venue] && s.active !== 'no' && acc.some(function (a) { return a.venue === s.venue && RL.roleGroup(a.role) === RL.roleGroup(s.role); }); }),
-        closures: D.closures, months: ['2026-12', '2027-01'], today: NOW.date, deadlines: ['2026-11-25', '2026-12-25'],
+        closures: D.closures, months: ['2026-12', '2027-01'], today: NOW.date, holidayOverrides: HO, deadlines: ['2026-11-25', '2026-12-25'],
         punctuality: RL.punctuality([p], D.avail, ['2026-12', '2027-01'], 25, NOW.min, RL.expectedFor(D.access, D.venues, 25))[p.id],
         answers: D.avail.filter(function (a) { return a.personId === p.id; }), events: D.events,
         eventSlots: D.shifts.filter(function (s) { return s.venue === 'EVENTS' && !s.personId && s.status !== 'cancelled'; }),
