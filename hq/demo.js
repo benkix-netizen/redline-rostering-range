@@ -40,7 +40,9 @@ var Demo = (function () {
 
   var A = {
     'admin.bootstrap': function () {
-      return { now: NOW, siteUrl: location.href.split('#')[0], threshold: 4, people: D.people, access: D.access, venues: D.venues, slots: D.slots, closures: D.closures,
+      var months = RL.recentMonths(NOW.date, 7).filter(function (m) { return m >= '2026-12'; });
+      return { now: NOW, siteUrl: location.href.split('#')[0], threshold: 4, deadlineDay: 25, punctualityMonths: months,
+        punctuality: RL.punctuality(D.people.filter(function (p) { return p.id !== 'P001'; }), D.avail, months, 25, NOW.min, RL.expectedFor(D.access, D.venues, 25)), people: D.people, access: D.access, venues: D.venues, slots: D.slots, closures: D.closures,
         events: D.events, shifts: D.shifts, avail: D.avail, log: D.log, requests: D.requests.filter(function (r) { return r.status === 'open'; }) };
     },
     'admin.assign': function (b) { return assign(b.shiftId, b.personId, b.reason, b.note, b.notify); },
@@ -94,7 +96,8 @@ var Demo = (function () {
       var vs = {}; acc.forEach(function (a) { vs[a.venue] = 1; });
       return { person: p, shifts: mine, team: team, venues: D.venues.filter(function (v) { return vs[v.code]; }), access: acc,
         slots: D.slots.filter(function (s) { return vs[s.venue] && s.active !== 'no' && acc.some(function (a) { return a.venue === s.venue && RL.roleGroup(a.role) === RL.roleGroup(s.role); }); }),
-        closures: D.closures, months: ['2026-12', '2027-01'], today: NOW.date,
+        closures: D.closures, months: ['2026-12', '2027-01'], today: NOW.date, deadlines: ['2026-11-25', '2026-12-25'],
+        punctuality: RL.punctuality([p], D.avail, ['2026-12', '2027-01'], 25, NOW.min, RL.expectedFor(D.access, D.venues, 25))[p.id],
         answers: D.avail.filter(function (a) { return a.personId === p.id; }), events: D.events,
         eventSlots: D.shifts.filter(function (s) { return s.venue === 'EVENTS' && !s.personId && s.status !== 'cancelled'; }),
         requests: D.requests.filter(function (r) { return r.fromId === p.id && r.status === 'open'; }),

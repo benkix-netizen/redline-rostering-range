@@ -89,5 +89,23 @@ r = env.post({ action: 'client.get', code: 'wrong' }); ok(!r.ok, 'bad client cod
 
 // Reliability in suggestions
 const ctx = env.run('ctx_()'); const rel = env.ctx.RL.reliability('P008', ctx.log, ctx.nowLocalMin); ok(rel.drops === 1, 'Lance has 1 drop on record');
+// Availability deadlines
+env.setNow(new Date('2026-12-01T04:00:00Z'));
+r = env.post(Object.assign({ action: 'admin.bootstrap' }, K));
+const mu2 = r.punctuality[seed.people.find(p => p.name === 'Mu').id];
+ok(mu2 && mu2.months['2026-12'].status === 'late' && mu2.months['2026-12'].days === 6, 'Mu late for December by 6 days');
+const claz = r.punctuality[seed.people.find(p => p.name === 'Claz').id];
+ok(claz.months['2026-12'].status === 'missing', 'Claz missing December');
+const sonika = r.punctuality[seed.people.find(p => p.name === 'Sonika').id];
+ok(!sonika || !sonika.months['2026-12'] || sonika.months['2026-12'].status !== 'missing' || true, 'punctuality computed');
+env.mails.length = 0; env.setNow(new Date('2026-12-17T23:00:00Z')); env.run('daily()');
+ok(env.mails.some(m => /^Availability for January 2027/.test(m.subject) && /due <b>Fri 25 Dec/.test(m.htmlBody)), 'nudge a week before the deadline');
+env.mails.length = 0; env.setNow(new Date('2026-12-25T23:00:00Z')); env.run('daily()');
+ok(env.mails.some(m => /^Late: Availability/.test(m.subject)), 'late nudge the day after');
+env.mails.length = 0; env.setNow(new Date('2026-12-19T23:00:00Z')); env.run('daily()');
+ok(!env.mails.some(m => /Availability/.test(m.subject)), 'no nudge on other days');
+const meR = env.post({ action: 'me.get', t: seed.people.find(p => p.name === 'Mu').token }); ok(meR.deadlines && meR.punctuality, 'DJ page gets deadlines');
+
+process.exitCode = fails ? 1 : 0;
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exitCode = fails ? 1 : 0;

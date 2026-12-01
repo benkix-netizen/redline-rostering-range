@@ -63,13 +63,27 @@ function route_(b) {
   throw new Error('Unknown action ' + a);
 }
 
+function deadlineDay_() { return +prop_('AVAIL_DEADLINE_DAY', 25); }
+
+/** On-time / late / missing availability per person, last 6 months + next month. */
+function trackedMonths_(n) {
+  var from = prop_('AVAIL_TRACK_FROM', '2026-12');
+  return RL.recentMonths(n.date, 7).filter(function (m) { return m >= from; });
+}
+function punctuality_(n) {
+  var admin = RL.norm(prop_('ADMIN_EMAIL'));
+  var people = rows_('People').filter(function (p) { return RL.norm(p.email) !== admin; });
+  return RL.punctuality(people, rows_('Availability'), trackedMonths_(n), deadlineDay_(), n.min, RL.expectedFor(rows_('Access'), rows_('Venues'), deadlineDay_()));
+}
+
 function bootstrap_(b) {
   var n = now_();
   var from = b.from || RL.isoFromDayNum(RL.dayNum(n.date) - 35), to = b.to || RL.isoFromDayNum(RL.dayNum(n.date) + 120);
   var inRange = function (r) { return r.date >= from && r.date <= to; };
   var log = rows_('ChangeLog');
   return {
-    now: n, from: from, to: to, siteUrl: prop_('SITE_URL', ''), threshold: +prop_('OFFENDER_THRESHOLD', 4),
+    now: n, from: from, to: to, siteUrl: prop_('SITE_URL', ''), threshold: +prop_('OFFENDER_THRESHOLD', 4), deadlineDay: deadlineDay_(),
+    punctuality: punctuality_(n), punctualityMonths: trackedMonths_(n),
     people: rows_('People').map(strip_), access: rows_('Access').map(strip_), venues: rows_('Venues').map(strip_),
     slots: rows_('Slots').map(strip_), closures: rows_('Closures').map(strip_), events: rows_('Events').map(strip_),
     shifts: rows_('Shifts').filter(inRange).map(strip_), avail: rows_('Availability').filter(inRange).map(strip_),
@@ -99,7 +113,8 @@ function meRoute_(a, b, p) {
       shifts: mine.map(strip_), team: team, venues: rows_('Venues').filter(function (v) { return vset[v.code]; }).map(function (v) { return { code: v.code, name: v.name }; }),
       access: myVenues.map(strip_), slots: rows_('Slots').filter(function (s) { return vset[s.venue] && RL.norm(s.active) !== 'no' && myVenues.some(function (x) { return x.venue === s.venue && RL.roleGroup(x.role) === RL.roleGroup(s.role); }); }).map(strip_),
       closures: rows_('Closures').filter(function (c) { return vset[c.venue]; }).map(strip_),
-      months: [m0, m1], today: today,
+      months: [m0, m1], today: today, deadlines: [m0, m1].map(function (m) { return RL.availDeadline(m, deadlineDay_()).date; }),
+      punctuality: (punctuality_(n)[p.id] || {}),
       answers: rows_('Availability').filter(function (x) { return x.personId === p.id && x.date >= today; }).map(strip_),
       events: upcomingEvents.map(function (e) { return { id: e.id, date: e.date, name: e.name, location: e.location, brief: e.brief }; }),
       eventSlots: eventSlots.map(strip_),

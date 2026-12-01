@@ -36,5 +36,6 @@ The new roster system: one Google Sheet ("REDLINE Roster HQ") as the source of t
 - Venue/role access decides who can be booked where. Special events are open to anyone with the role, minus their "can't play at" list (e.g. Lance at Spiegel Haus).
 - Clash = overlapping sets. Travel warning = different areas less than 90 minutes apart (e.g. Discovery in Burwood then a CBD set).
 - After each set (or the last of back-to-back sets) the DJ gets a "Finished at…?" email. No answer after 36h → scheduled time used and flagged in Hours.
-- Daily 10am: tomorrow's reminders, your digest. 18th/22nd/25th: availability nudges for next month. Mondays: client lineups. Sundays: sheet backup.
+- Availability is due on the 25th of the month before (`AVAIL_DEADLINE_DAY`). The Changes tab shows on time / late (days) / never sent per person from December 2026 (`AVAIL_TRACK_FROM`). Nudges go out 7 and 3 days before, on the day, and the two days after (marked late).
+- Daily 10am: tomorrow's reminders, your digest. Mondays: client lineups. Sundays: sheet backup.
 - Hand edits to the sheet show a warning and are logged as "manual edit, no reason".

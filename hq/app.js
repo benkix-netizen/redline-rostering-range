@@ -311,7 +311,8 @@
       var acc = D.access.filter(function (a) { return a.personId === p.id && a.allowed !== 'no'; }).map(function (a) { return a.venue + ' ' + a.role; });
       var rel = RL.reliability(p.id, ctx.log, ctx.nowLocalMin);
       return '<li class="row spread"><div><b>' + esc(p.name) + '</b> ' + (p.status !== 'active' ? '<span class="pill ' + (p.status === 'pending' ? 'amber' : '') + '">' + esc(p.status) + '</span> ' : '') +
-        (rel.score ? '<span class="pill ' + (rel.score >= D.threshold ? 'red' : '') + '">reliability ' + rel.score + '</span>' : '') +
+        (rel.score ? '<span class="pill ' + (rel.score >= D.threshold ? 'red' : '') + '">reliability ' + rel.score + '</span> ' : '') +
+        ((D.punctuality || {})[p.id] && (D.punctuality[p.id].late + D.punctuality[p.id].missing) ? '<span class="pill amber">availability late ' + D.punctuality[p.id].late + ', never ' + D.punctuality[p.id].missing + '</span>' : '') +
         '<br><span class="small muted">' + esc(p.roles) + (acc.length ? ' · ' + esc(acc.join(', ')) : '') + (p.email ? '' : ' · <span class="warn">no email</span>') + (p.blocked ? ' · not at ' + esc(p.blocked) : '') + '</span></div>' +
         '<div class="row"><button class="btn sm" data-link="' + p.id + '">Copy their link</button><button class="btn sm' + (p.status === 'pending' ? ' go' : '') + '" data-edit="' + p.id + '">' + (p.status === 'pending' ? 'Review' : 'Edit') + '</button></div></li>';
     };
@@ -364,6 +365,7 @@
       (scores.length ? '<div class="scroll-x card"><table><tr><th>Who</th><th>Score</th><th>Drops</th><th>Late drops</th><th>No-shows</th><th>Late</th></tr>' + scores.map(function (r) {
         return '<tr><td><b>' + esc(r.name) + '</b></td><td class="' + (r.score >= D.threshold ? 'bad' : '') + '">' + r.score + '</td><td>' + r.drops + '</td><td>' + r.lateDrops + '</td><td>' + r.noShows + '</td><td>' + r.late + '</td></tr>';
       }).join('') + '</table></div>' : '<div class="empty">No drops or no-shows on record.</div>') +
+      punctualityHtml() +
       '<div class="row spread" style="margin-top:24px"><h2>Every change</h2><input class="in" id="q" placeholder="Filter by name, venue or reason" style="max-width:320px"></div>' +
       '<div class="scroll-x card" style="margin-top:10px"><table id="lg"><tr><th>When</th><th>Set</th><th>Change</th><th>Reason</th><th>Notice</th><th>Note</th></tr>' + log.map(function (l) {
         var change = l.action === 'replace' ? esc(l.from) + ' → ' + esc(l.to) : l.action === 'assign' ? esc(l.to) + ' booked' : l.action === 'remove' ? esc(l.from) + ' taken off' : esc(l.action) + (l.to || l.from ? ' · ' + esc(l.to || l.from) : '');
@@ -371,6 +373,19 @@
           '<td><span class="pill ' + (l.fault === 'DJ' ? 'red' : l.action === 'manual edit' ? 'amber' : '') + '">' + esc(l.reason || (l.action === 'manual edit' ? 'no reason' : '')) + '</span></td><td class="small">' + esc(l.noticeHours ? l.noticeHours + 'h' : '') + '</td><td class="small muted">' + esc(l.note) + '</td></tr>';
       }).join('') + '</table></div>';
     $('#q', main).oninput = function () { var q = this.value.toLowerCase(); main.querySelectorAll('#lg tr + tr').forEach(function (tr) { tr.hidden = tr.textContent.toLowerCase().indexOf(q) < 0; }); };
+  }
+
+  var STATUS_CELL = { 'on time': ['good', '✓'], late: ['warn', ''], missing: ['bad', 'none'], overdue: ['bad', 'overdue'], waiting: ['muted', '…'] };
+  function punctualityHtml() {
+    var P = D.punctuality || {}, months = D.punctualityMonths || [];
+    var rows = Object.keys(P).map(function (k) { return P[k]; }).filter(function (r) { return Object.keys(r.months).length; })
+      .sort(function (a, b) { return (b.missing * 2 + b.late) - (a.missing * 2 + a.late) || b.daysLate - a.daysLate || (a.name < b.name ? -1 : 1); });
+    var mlabel = function (m) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 1)).toLocaleString('en-AU', { month: 'short', timeZone: 'UTC' }); };
+    return '<h2 style="margin-top:28px">Availability on time</h2><p class="muted">Due on the ' + (D.deadlineDay || 25) + 'th of the month before. Late means it came in after that; none means it never came. Reminders go out a week before, 3 days before, on the day, and twice after (marked late).</p>' + (DEMO ? '<p class="small warn">Preview: only Lance’s and Mu’s December answers are loaded here, so others show as never sent.</p>' : '') +
+      (rows.length ? '<div class="scroll-x card"><table><tr><th>Who</th><th>On time</th><th>Late</th><th>Never sent</th>' + months.map(function (m) { return '<th>' + mlabel(m) + '</th>'; }).join('') + '</tr>' + rows.map(function (r) {
+        return '<tr><td><b>' + esc(r.name) + '</b></td><td>' + r.onTime + '</td><td class="' + (r.late ? 'warn' : '') + '">' + r.late + (r.late ? ' <span class="small muted">(' + r.daysLate + ' days)</span>' : '') + '</td><td class="' + (r.missing ? 'bad' : '') + '">' + r.missing + '</td>' +
+          months.map(function (m) { var x = r.months[m]; if (!x) return '<td></td>'; var c = STATUS_CELL[x.status] || ['', '']; return '<td class="' + c[0] + '" title="' + esc(x.status) + '">' + (x.status === 'late' ? x.days + 'd late' : c[1]) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</table></div>' : '<div class="empty">Nothing to show yet.</div>');
   }
 
   // ---------------------------------------------------------------- hours tab
@@ -503,6 +518,7 @@
       }).join('') + '</span>';
     };
     main.innerHTML = '<div class="week-bar"><h2>Availability</h2><div class="chips">' + ME.months.map(function (mm) { return '<button class="chip" data-mo="' + mm + '" aria-pressed="' + (mm === availMonth) + '">' + esc(monthName(mm)) + '</button>'; }).join('') + '</div></div>' +
+      dueLine() +
       '<p class="muted">Tap Yes, Maybe or No for each set. A maybe is fine — it just ranks below a yes. You can change answers any time; the latest one counts.</p>' +
       '<div class="row" style="margin:8px 0 4px"><button class="btn sm" id="ally">Yes to everything unanswered</button></div>' +
       (nights.length ? nights.map(function (n) {
@@ -514,6 +530,15 @@
           n.ev.map(function (s) { var e = ME.events.filter(function (x) { return x.id === s.eventId; })[0] || {}; var k = n.iso + '|EVENTS|' + s.position; return '<div class="row spread" style="padding:6px 0"><span><b>' + esc(timeRange(s)) + '</b> <span class="muted">' + esc(e.name || 'Event') + ' · ' + esc(s.position) + '</span></span>' + seg(k + '|' + s.start + '|' + s.role, answers[k]) + '</div>'; }).join('') + '</section>';
       }).join('') : '<div class="empty">No nights to answer for in ' + esc(monthName(availMonth)) + '.</div>') +
       '<div style="position:sticky;bottom:12px;margin-top:20px"><button class="btn go" id="save" style="width:100%;justify-content:center;padding:14px">Save availability</button></div>';
+    function dueLine() {
+      var i = ME.months.indexOf(availMonth), due = ME.deadlines ? ME.deadlines[i] : '';
+      if (!due) return '';
+      var st = ME.punctuality && ME.punctuality.months ? ME.punctuality.months[availMonth] : null;
+      if (st && st.status === 'on time') return '<p class="good" style="margin:8px 0">Sent on time — thanks. You can still change answers.</p>';
+      if (st && st.status === 'late') return '<p class="warn" style="margin:8px 0">Sent ' + st.days + ' day' + (st.days > 1 ? 's' : '') + ' after the deadline (' + esc(RL.prettyDate(due)) + ').</p>';
+      if (due < ME.today) return '<div class="banner" style="margin:8px 0">This was due ' + esc(RL.prettyDate(due)) + '. It’s late — please send it now so the roster can be finished.</div>';
+      return '<p style="margin:8px 0"><b>Due by ' + esc(RL.prettyDate(due)) + '.</b> <span class="muted">Late availability is tracked.</span></p>';
+    }
     var changed = {};
     main.querySelectorAll('.seg').forEach(function (g) {
       g.querySelectorAll('button').forEach(function (b) { b.onclick = function () { g.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); }); changed[g.dataset.key] = b.dataset.a; }; });

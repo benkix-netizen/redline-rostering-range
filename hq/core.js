@@ -268,12 +268,79 @@ var RL = (function () {
     return rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.venue < b.venue ? -1 : 1); });
   }
 
+
+  // ---------------------------------------------------------------- availability on time
+
+  /** "2026-11-30 14:00", "30/11/2026, 14:00:00" or "2026-11-30T..." -> local minute, or null. */
+  function stampMin(at) {
+    var s = String(at || ''), m;
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/))) return dayNum(m[1] + '-' + m[2] + '-' + m[3]) * DAY + (+m[4]) * 60 + (+m[5]);
+    if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}),?\s+(\d{1,2}):(\d{2})/))) return dayNum(m[3] + '-' + pad(+m[2]) + '-' + pad(+m[1])) * DAY + (+m[4]) * 60 + (+m[5]);
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/))) return dayNum(s) * DAY;
+    return null;
+  }
+
+  /** Deadline for a month's availability: `day` of the month before, end of day. */
+  function availDeadline(month, day) {
+    var y = +month.slice(0, 4), m = +month.slice(5, 7);
+    var prev = new Date(Date.UTC(y, m - 2, 1)), last = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
+    var iso = prev.getUTCFullYear() + '-' + pad(prev.getUTCMonth() + 1) + '-' + pad(Math.min(day || 25, last));
+    return { date: iso, min: dayNum(iso) * DAY + DAY - 1 };
+  }
+
+  /**
+   * For each month: who sent availability on time, late (with days late) or not at all.
+   * expected(personId, month) says whether that person was meant to answer.
+   */
+  function punctuality(people, avail, months, deadlineDay, nowMin, expected) {
+    var first = {};
+    (avail || []).forEach(function (a) {
+      var t = stampMin(a.at); if (t == null || a.note === 'imported-no-time') return;
+      var k = a.personId + '|' + String(a.date).slice(0, 7);
+      if (first[k] == null || t < first[k]) first[k] = t;
+    });
+    var out = {};
+    (people || []).forEach(function (p) {
+      var row = { personId: p.id, name: p.name, onTime: 0, late: 0, missing: 0, daysLate: 0, months: {} };
+      months.forEach(function (mo) {
+        if (expected && !expected(p, mo)) return;
+        var dl = availDeadline(mo, deadlineDay), t = first[p.id + '|' + mo];
+        var monthStart = dayNum(mo + '-01') * DAY;
+        if (t == null) {
+          if (nowMin > dl.min) { row.months[mo] = { status: nowMin >= monthStart ? 'missing' : 'overdue' }; if (nowMin >= monthStart) row.missing++; }
+          else row.months[mo] = { status: 'waiting' };
+        } else if (t <= dl.min) { row.months[mo] = { status: 'on time' }; row.onTime++; }
+        else { var d = Math.ceil((t - dl.min) / DAY); row.months[mo] = { status: 'late', days: d }; row.late++; row.daysLate += d; }
+      });
+      out[p.id] = row;
+    });
+    return out;
+  }
+
+  /** Who is meant to send availability: active, on a running regular venue, signed up before the deadline. */
+  function expectedFor(access, venues, deadlineDay) {
+    var live = {}; (venues || []).forEach(function (v) { if (norm(v.active) !== 'no' && v.code !== 'EVENTS') live[v.code] = 1; });
+    var on = {}; (access || []).forEach(function (a) { if (live[a.venue] && norm(a.allowed) !== 'no') on[a.personId] = 1; });
+    return function (p, mo) {
+      if (norm(p.status) !== 'active' || !on[p.id]) return false;
+      var c = String(p.createdAt || '').slice(0, 10);
+      return !c || c <= availDeadline(mo, deadlineDay).date;
+    };
+  }
+
+  /** The last n months up to and including next month, e.g. ['2026-07', ..., '2027-01']. */
+  function recentMonths(todayIso, n) {
+    var y = +todayIso.slice(0, 4), m = +todayIso.slice(5, 7), out = [];
+    for (var i = n - 2; i >= -1; i--) { var d = new Date(Date.UTC(y, m - 1 - i, 1)); out.push(d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1)); }
+    return out;
+  }
+
   return {
     norm: norm, roleGroup: roleGroup, splitList: splitList, toMin: toMin, fmtMin: fmtMin, prettyTime: prettyTime,
     dayNum: dayNum, isoFromDayNum: isoFromDayNum, weekday: weekday, prettyDate: prettyDate,
     window: window_, hours: hours, overlaps: overlaps, indexBy: indexBy,
     blockReason: blockReason, availability: availability, conflicts: conflicts,
-    reliability: reliability, noticeHours: noticeHours, rank: rank, generateMonth: generateMonth, hoursReport: hoursReport,
+    reliability: reliability, noticeHours: noticeHours, stampMin: stampMin, availDeadline: availDeadline, punctuality: punctuality, expectedFor: expectedFor, recentMonths: recentMonths, rank: rank, generateMonth: generateMonth, hoursReport: hoursReport,
     FAULT_REASONS: ['dropped', 'no-show', 'late', 'unapproved swap', 'left early'],
     NO_FAULT_REASONS: ['venue change', 'venue cancelled', 'my call', 'approved swap', 'booking fix', 'cover arranged', 'new booking']
   };

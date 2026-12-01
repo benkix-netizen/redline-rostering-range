@@ -34,11 +34,10 @@ function daily() {
     }
   });
   digest_(n, shifts);
-  var day = +n.date.slice(8, 10);
-  if ([18, 22, 25].indexOf(day) >= 0) {
-    var d = new Date(Date.UTC(+n.date.slice(0, 4), +n.date.slice(5, 7), 1));
-    nudgeAvailability_(d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2), false);
-  }
+  // Availability nudges: a week before the deadline, 3 days before, on the day, then the two days after (marked late).
+  var nextMonth = RL.recentMonths(n.date, 2)[1];
+  var dl = RL.dayNum(RL.availDeadline(nextMonth, deadlineDay_()).date), today = RL.dayNum(n.date);
+  if ([-7, -3, 0, 1, 2].indexOf(today - dl) >= 0) nudgeAvailability_(nextMonth, false, today > dl);
   var wd = RL.weekday(n.date);
   if (wd === 'Monday') rows_('Venues').forEach(function (v) { if (v.clientEmail && v.active !== 'no') sendLineup_(v.code, n.date, RL.isoFromDayNum(RL.dayNum(n.date) + 7)); });
   if (wd === 'Sunday') backup_();
@@ -61,7 +60,7 @@ function digest_(n, shifts) {
 }
 
 /** Email everyone on a regular venue who hasn't answered for `month` yet. */
-function nudgeAvailability_(month, force) {
+function nudgeAvailability_(month, force, late) {
   var answered = {};
   rows_('Availability').forEach(function (a) { if (String(a.date).slice(0, 7) === month) answered[a.personId] = 1; });
   var regular = {};
@@ -70,7 +69,9 @@ function nudgeAvailability_(month, force) {
   var sent = 0, label = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1, 1)).toLocaleString('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   rows_('People').forEach(function (p) {
     if (p.status !== 'active' || !regular[p.id] || answered[p.id] || !p.email) return;
-    if (send_(p.email, 'Availability for ' + label, '<p>Hey ' + esc_(p.name) + ", the " + label + ' roster is being put together. Tap below to give your availability — takes a minute.</p>' +
+    var due = RL.prettyDate(RL.availDeadline(month, deadlineDay_()).date);
+    if (send_(p.email, (late ? 'Late: ' : '') + 'Availability for ' + label, '<p>Hey ' + esc_(p.name) + ', ' +
+      (late ? 'your ' + label + ' availability was due ' + due + ' and is now late. Please send it today so the roster can be finished.' : 'the ' + label + ' roster is being put together. Availability is due <b>' + due + '</b>. Tap below — takes a minute.') + '</p>' +
       button_(profileUrl_(p) + '&tab=avail', 'Give my availability'))) sent++;
   });
   if (force) mailAdmin_('Availability nudges sent', '<p>' + sent + ' people nudged for ' + label + '.</p>');
