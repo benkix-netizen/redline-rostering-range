@@ -132,3 +132,7 @@ td { padding: 7px 8px; border-bottom: 1px solid var(--line); font-variant-numeri
 details > summary { cursor: pointer; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
 .list.card { padding: 4px 14px; }
+.demo-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; gap: 4px; align-items: center; overflow-x: auto; padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line); font-size: 14px; }
+.demo-nav span { color: var(--amber); white-space: nowrap; margin-right: 4px; }
+.demo-nav a { white-space: nowrap; padding: 6px 10px; border-radius: 8px; text-decoration: none; color: var(--text); }
+.demo-nav a:hover { background: var(--panel2); }

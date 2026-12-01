@@ -38,7 +38,8 @@
   function shell(sub, tabs, body) {
     app.innerHTML = '<header class="top"><div class="top-in"><div class="brand"><b>REDLINE</b><span>' + esc(sub) + '</span>' +
       (DEMO ? '<span class="demo">Preview with December data — nothing is saved or emailed</span>' : '') + '</div>' +
-      (tabs ? '<nav class="tabs" aria-label="Sections">' + tabs + '</nav>' : '') + '</div></header><main id="main">' + (body || '') + '</main>';
+      (tabs ? '<nav class="tabs" aria-label="Sections">' + tabs + '</nav>' : '') + '</div></header><main id="main">' + (body || '') + '</main>' +
+      (DEMO ? '<nav class="demo-nav" aria-label="Preview pages"><span>Preview as</span><a href="#/desk">You (desk)</a><a href="#/me?t=demo-mu">A DJ (Mu)</a><a href="#/join">New DJ sign-up</a><a href="#/client?c=demo-lkf">Venue client</a><a href="#/">Public</a></nav>' : '');
     return $('#main');
   }
 
@@ -63,7 +64,10 @@
   var monthName = function (m) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1, 1)).toLocaleString('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' }); };
   var addMonths = function (m, n) { var d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1)); return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2); };
   var mondayOf = function (iso) { var n = RL.dayNum(iso), wd = new Date(n * 864e5).getUTCDay(); return RL.isoFromDayNum(n - ((wd + 6) % 7)); };
-  function copy(text) { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast('Link copied'); }, function () { window.prompt('Copy this link', text); }); }
+  function copy(text) {
+    var shown = function () { openSheet('<h2>Copy this link</h2><input class="in" readonly value="' + esc(text) + '" onfocus="this.select()">'); };
+    try { (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast('Link copied'); }, shown); } catch (e) { shown(); }
+  }
   function siteBase() { return location.href.split('#')[0]; }
 
   // ================================================================ DESK
@@ -245,8 +249,12 @@
       $('#edit', sh).onclick = function () { adm('admin.saveShift', { shift: { id: s.id, start: $('#st', sh).value, end: $('#en', sh).value, position: $('#po', sh).value, reason: 'booking fix' } }).then(after(function () { return 'Times saved'; })).catch(fail); };
       $('#setEnd', sh).onclick = function () { adm('admin.setEnd', { shiftId: s.id, actualEnd: $('#ae', sh).value }).then(after(function () { return 'Finish time saved'; })).catch(fail); };
       $('#cancel', sh).onclick = function () {
-        var why = window.prompt('Why is this slot being removed? (e.g. venue cancelled, venue change, booking fix)'); if (!why) return;
-        adm('admin.cancelShift', { shiftId: s.id, reason: why.trim(), note: $('#note', sh).value }).then(after(function () { return 'Slot removed'; })).catch(fail);
+        var box = document.createElement('div'); box.className = 'stack';
+        box.innerHTML = '<p class="small muted">Why is this slot being removed?</p><div class="chips">' + ['venue cancelled', 'venue change', 'my call', 'booking fix'].map(function (r) { return '<button class="chip" data-cr="' + r + '">' + r + '</button>'; }).join('') + '</div>';
+        this.replaceWith(box);
+        box.querySelectorAll('[data-cr]').forEach(function (b) { b.onclick = function () {
+          adm('admin.cancelShift', { shiftId: s.id, reason: b.dataset.cr, note: $('#note', sh).value }).then(after(function () { return 'Slot removed'; })).catch(fail);
+        }; });
       };
     });
   }
