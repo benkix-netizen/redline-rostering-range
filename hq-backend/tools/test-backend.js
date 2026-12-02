@@ -163,5 +163,14 @@ r = env.post(Object.assign({ action: 'admin.addNight', venue: 'LKF', date: '2027
 r = env.post(Object.assign({ action: 'admin.setAflFriday', year: 2027, date: '2027-09-24' }, K)); ok(r.ok && r.overrides.afl2027 === '2027-09-24', 'AFL Friday saved');
 r = env.post(Object.assign({ action: 'admin.bootstrap' }, K)); ok(r.holidayOverrides.afl2027 === '2027-09-24', 'override reaches the desk');
 const RLx = env.ctx.RL; ok(RLx.phFlag({ date: '2026-12-31', start: '23:00', end: '01:00' }) === 'from midnight' && RLx.phFlag({ date: '2026-12-25', start: '19:00', end: '21:00' }) === 'yes' && RLx.phFlag({ date: '2026-12-31', start: '21:00', end: '23:00' }) === '', 'public holiday flags for hours');
+// Closing a run of nights
+env.mails.length = 0;
+r = env.post(Object.assign({ action: 'admin.closeNight', venue: 'DISC', date: '2026-12-24', to: '2027-01-06', note: 'Christmas break' }, K));
+ok(r.ok && r.nights === 14 && r.removedSets.length >= 2, 'closed 14 nights, took off ' + r.removedSets.join(', '));
+const cls = env.run("rows_('Closures').filter(function(c){return c.venue==='DISC'})"); ok(cls.length === 14, '14 closure rows');
+r = env.post(Object.assign({ action: 'admin.generate', venue: 'DISC', month: '2027-01' }, K));
+r = env.post(Object.assign({ action: 'admin.bootstrap', from: '2027-01-01', to: '2027-01-06' }, K)); ok(!r.shifts.some(s => s.venue === 'DISC' && s.status !== 'cancelled'), 'no Discovery sets in the break');
+r = env.post(Object.assign({ action: 'admin.closeNight', venue: 'DISC', date: '2027-01-06', to: '2027-01-01' }, K)); ok(!r.ok, 'backwards range refused');
+r = env.post(Object.assign({ action: 'admin.reopenNight', venue: 'DISC', date: '2027-01-02', to: '2027-01-06' }, K)); ok(env.run("rows_('Closures').filter(function(c){return c.venue==='DISC'}).length") === 9, 'reopen part of the break');
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exitCode = fails ? 1 : 0;

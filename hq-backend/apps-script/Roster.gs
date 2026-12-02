@@ -271,3 +271,21 @@ function reopenNight_(venue, date, by) {
   logChange_({ action: 'reopened night', reason: 'venue change', note: venue + ' ' + RL.prettyDate(date), by: by });
   return {};
 }
+
+/** Close every night from `from` to `to` (inclusive) — e.g. LKF's Christmas break. */
+function closeRange_(venue, from, to, note, by) {
+  to = to || from;
+  if (!venue || !from) throw new Error('Pick a venue and a start date');
+  if (to < from) throw new Error('The end date is before the start date');
+  if (RL.dayNum(to) - RL.dayNum(from) > 62) throw new Error('That\'s more than two months — set the venue to not running instead');
+  var removed = [];
+  for (var d = RL.dayNum(from); d <= RL.dayNum(to); d++) removed = removed.concat(closeNight_(venue, RL.isoFromDayNum(d), note, by).removedSets);
+  return { removedSets: removed, nights: RL.dayNum(to) - RL.dayNum(from) + 1 };
+}
+
+function reopenRange_(venue, from, to, by) {
+  to = to || from;
+  replaceWhere_('Closures', function (c) { return c.venue === venue && c.date >= from && c.date <= to; }, []);
+  logChange_({ action: 'reopened', reason: 'venue change', note: venue + ' ' + RL.prettyDate(from) + (to !== from ? ' – ' + RL.prettyDate(to) : ''), by: by });
+  return {};
+}

@@ -205,25 +205,34 @@
 
   function closeSheetFor(venue, date) {
     var venues = D.venues.filter(function (v) { return v.code !== 'EVENTS' && v.active !== 'no'; });
-    var upcoming = D.closures.filter(function (c) { return c.date >= D.now.date; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    var upcoming = closureRuns(D.closures.filter(function (c) { return c.date >= D.now.date; }));
     openSheet('<h2>Mark a night closed</h2><p class="muted">Public holidays, private functions, refurbs. Closed nights are skipped when you create a month, and DJs aren’t asked for availability for them. If sets are already on that night they’re removed; DJs on a published set are emailed, and it never counts against them.</p>' +
       '<div class="grid3" style="margin-top:12px"><label class="f">Venue<select id="cv">' + venues.map(function (v) { return '<option value="' + esc(v.code) + '"' + (v.code === venue ? ' selected' : '') + '>' + esc(v.name) + '</option>'; }).join('') + '</select></label>' +
-      '<label class="f">Date<input id="cd" type="date" value="' + esc(date || '') + '"></label><label class="f">Why (optional)<input id="cn" placeholder="e.g. Christmas Day"></label></div>' +
+      '<label class="f">From<input id="cd" type="date" value="' + esc(date || '') + '"></label><label class="f">To (for a run of nights)<input id="ct" type="date"></label></div>' +
+      '<label class="f" style="margin-top:10px">Why (optional)<input id="cn" placeholder="e.g. Christmas break"></label>' +
       '<div id="cwarn"></div><button class="btn go" id="cgo" style="margin-top:12px">Mark closed</button>' +
       holidayShortcuts(venues) +
-      (upcoming.length ? '<h3 style="margin-top:20px">Coming up</h3><ul class="list">' + upcoming.map(function (c) { return '<li class="row spread"><span>' + esc(RL.prettyDate(c.date)) + ' · ' + esc(venueNameOf(c.venue)) + (c.note && !/^closed$/i.test(c.note) ? ' <span class="muted">· ' + esc(c.note) + '</span>' : '') + '</span><button class="btn sm" data-ro="' + esc(c.venue + '|' + c.date) + '">Reopen</button></li>'; }).join('') + '</ul>' : ''), function (sh) {
+      (upcoming.length ? '<h3 style="margin-top:20px">Coming up</h3><ul class="list">' + upcoming.map(function (c) { return '<li class="row spread"><span>' + esc(RL.prettyDate(c.from)) + (c.to !== c.from ? ' – ' + esc(RL.prettyDate(c.to)) + ' <span class="muted">(' + c.n + ' nights)</span>' : '') + ' · ' + esc(venueNameOf(c.venue)) + (c.note && !/^closed$/i.test(c.note) ? ' <span class="muted">· ' + esc(c.note) + '</span>' : '') + '</span><button class="btn sm" data-ro="' + esc(c.venue + '|' + c.from + '|' + c.to) + '">Reopen</button></li>'; }).join('') + '</ul>' : ''), function (sh) {
       var warn = function () {
-        var v = $('#cv', sh).value, d = $('#cd', sh).value;
-        var on = D.shifts.filter(function (x) { return x.venue === v && x.date === d && x.status !== 'cancelled'; });
+        var v = $('#cv', sh).value, d = $('#cd', sh).value, t = $('#ct', sh).value || d;
+        if (t < d) { $('#cwarn', sh).innerHTML = '<div class="banner" style="margin-top:12px">The “To” date is before the “From” date.</div>'; return; }
+        var nights = d ? RL.dayNum(t) - RL.dayNum(d) + 1 : 0;
+        $('#cgo', sh).textContent = nights > 1 ? 'Close ' + nights + ' nights' : 'Mark closed';
+        var on = D.shifts.filter(function (x) { return x.venue === v && x.date >= d && x.date <= t && x.status !== 'cancelled'; });
         var named = on.filter(function (x) { return x.personId; }).map(function (x) { return pname(x.personId) + (x.published ? '' : ' (draft)'); });
-        $('#cwarn', sh).innerHTML = on.length ? '<div class="banner" style="margin-top:12px">' + on.length + ' set' + (on.length > 1 ? 's are' : ' is') + ' already on that night' + (named.length ? ': ' + esc(named.join(', ')) + '. They’ll be taken off and told.' : '. They’ll be removed.') + '</div>' : '';
+        var uniq = named.filter(function (n, i) { return named.indexOf(n) === i; });
+        $('#cwarn', sh).innerHTML = on.length ? '<div class="banner" style="margin-top:12px">' + on.length + ' set' + (on.length > 1 ? 's are' : ' is') + ' already booked ' + (nights > 1 ? 'in those dates' : 'that night') + (uniq.length ? ': ' + esc(uniq.join(', ')) + '. They’ll be taken off and told.' : '. They’ll be removed.') + '</div>' : '';
       };
-      $('#cv', sh).onchange = warn; $('#cd', sh).oninput = warn; warn();
+      $('#cv', sh).onchange = warn; $('#cd', sh).oninput = warn; $('#ct', sh).oninput = warn; warn();
       $('#cgo', sh).onclick = function () {
-        adm('admin.closeNight', { venue: $('#cv', sh).value, date: $('#cd', sh).value, note: $('#cn', sh).value.trim() }).then(function (r) { closeSheet(); toast('Marked closed' + (r.removedSets.length ? ' — ' + r.removedSets.join(', ') + ' taken off' : '')); return reload(); }).catch(fail);
+        var to = $('#ct', sh).value;
+        adm('admin.closeNight', { venue: $('#cv', sh).value, date: $('#cd', sh).value, to: to && to !== $('#cd', sh).value ? to : '', note: $('#cn', sh).value.trim() }).then(function (r) {
+          var who = r.removedSets.filter(function (n, i) { return r.removedSets.indexOf(n) === i; });
+          closeSheet(); toast((r.nights > 1 ? r.nights + ' nights closed' : 'Marked closed') + (who.length ? ' — ' + who.join(', ') + ' taken off' : '')); return reload();
+        }).catch(fail);
       };
       sh.querySelectorAll('[data-qc]').forEach(function (b) { b.onclick = function () { var x = b.dataset.qc.split('|'); adm('admin.closeNight', { venue: x[0], date: x[1], note: x[2] }).then(function (r) { closeSheet(); toast(x[0] + ' closed ' + RL.prettyDate(x[1]) + (r.removedSets.length ? ' — ' + r.removedSets.join(', ') + ' taken off' : '')); return reload(); }).catch(fail); }; });
-      sh.querySelectorAll('[data-ro]').forEach(function (b) { b.onclick = function () { var x = b.dataset.ro.split('|'); adm('admin.reopenNight', { venue: x[0], date: x[1] }).then(function () { closeSheet(); toast('Reopened — create the month from the template again to add its sets back'); return reload(); }).catch(fail); }; });
+      sh.querySelectorAll('[data-ro]').forEach(function (b) { b.onclick = function () { var x = b.dataset.ro.split('|'); adm('admin.reopenNight', { venue: x[0], date: x[1], to: x[2] !== x[1] ? x[2] : '' }).then(function () { closeSheet(); toast('Reopened — create the month from the template again to add its sets back'); return reload(); }).catch(fail); }; });
     });
   }
   function holidayShortcuts(venues) {
@@ -237,6 +246,16 @@
         open.map(function (v) { return '<button class="btn sm" data-qc="' + esc(v.code + '|' + h.date + '|' + h.name) + '">Close ' + esc(v.code) + '</button>'; }).join('') + '</span></li>';
     }).join('');
     return rows ? '<h3 style="margin-top:20px">Public holidays on your regular nights</h3><p class="small muted">Next 6 months, Victoria. Close any your venues won’t open.</p><ul class="list">' + rows + '</ul>' : '';
+  }
+  /** Consecutive closed dates per venue → runs like "Thu 24 Dec – Wed 6 Jan". */
+  function closureRuns(list) {
+    var runs = [];
+    list.slice().sort(function (a, b) { return a.venue < b.venue ? -1 : a.venue > b.venue ? 1 : a.date < b.date ? -1 : 1; }).forEach(function (c) {
+      var last = runs[runs.length - 1];
+      if (last && last.venue === c.venue && RL.dayNum(c.date) === RL.dayNum(last.to) + 1) { last.to = c.date; last.n++; }
+      else runs.push({ venue: c.venue, from: c.date, to: c.date, n: 1, note: c.note });
+    });
+    return runs.sort(function (a, b) { return a.from < b.from ? -1 : 1; });
   }
   function venueNameOf(code) { var v = D.venues.filter(function (x) { return x.code === code; })[0]; return v ? v.name : code; }
 

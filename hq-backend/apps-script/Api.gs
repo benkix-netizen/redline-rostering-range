@@ -58,8 +58,8 @@ function route_(b) {
     case 'admin.saveSlots': replaceWhere_('Slots', function (r) { return r.venue === b.venue; }, b.slots || []); return {};
     case 'admin.addNight': return addNight_(b.venue, b.date, b.like, by);
     case 'admin.setAflFriday': { var o = holidayOverrides_(); if (b.date) o['afl' + b.year] = b.date; else delete o['afl' + b.year]; PropertiesService.getScriptProperties().setProperty('HOLIDAY_OVERRIDES', JSON.stringify(o)); return { overrides: o }; }
-    case 'admin.closeNight': return closeNight_(b.venue, b.date, b.note, by);
-    case 'admin.reopenNight': return reopenNight_(b.venue, b.date, by);
+    case 'admin.closeNight': return b.to ? closeRange_(b.venue, b.date, b.to, b.note, by) : closeNight_(b.venue, b.date, b.note, by);
+    case 'admin.reopenNight': return b.to ? reopenRange_(b.venue, b.date, b.to, by) : reopenNight_(b.venue, b.date, by);
     case 'admin.hours': return { rows: RL.hoursReport(b.month, rows_('Shifts'), RL.indexBy(rows_('People'), 'id'), holidayOverrides_()) };
     case 'admin.sendLineup': return { sent: sendLineup_(b.venue, b.from, b.to) };
     case 'admin.nudge': return { sent: nudgeAvailability_(b.month, true) };

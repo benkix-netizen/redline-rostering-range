@@ -89,6 +89,12 @@ var Demo = (function () {
     },
     'admin.setAflFriday': function (b) { HO['afl' + b.year] = b.date; return { overrides: HO }; },
     'admin.closeNight': function (b) {
+      if (b.to && b.to !== b.date) {
+        if (b.to < b.date) throw new Error('The end date is before the start date');
+        var all = [];
+        for (var d = RL.dayNum(b.date); d <= RL.dayNum(b.to); d++) all = all.concat(A['admin.closeNight']({ venue: b.venue, date: RL.isoFromDayNum(d), note: b.note }).removedSets);
+        return { removedSets: all, nights: RL.dayNum(b.to) - RL.dayNum(b.date) + 1 };
+      }
       if (!b.venue || !b.date) throw new Error('Pick a venue and a date');
       if (!D.closures.some(function (c) { return c.venue === b.venue && c.date === b.date; })) D.closures.push({ venue: b.venue, date: b.date, note: b.note || 'Closed' });
       var removed = [];
@@ -98,7 +104,7 @@ var Demo = (function () {
       });
       return { removedSets: removed };
     },
-    'admin.reopenNight': function (b) { D.closures = D.closures.filter(function (c) { return !(c.venue === b.venue && c.date === b.date); }); return {}; },
+    'admin.reopenNight': function (b) { var to = b.to || b.date; D.closures = D.closures.filter(function (c) { return !(c.venue === b.venue && c.date >= b.date && c.date <= to); }); return {}; },
     'admin.cover': function (b) {
       var s = by('id', b.shiftId, D.shifts), from = s.personId;
       if (!s.published) throw new Error('This set is still a draft — publish it first, or just pick someone.');
