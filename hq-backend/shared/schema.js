@@ -11,6 +11,8 @@ var SCHEMA = {
   Availability: ['at', 'personId', 'date', 'venue', 'role', 'position', 'start', 'answer', 'note'],
   ChangeLog: ['at', 'when', 'shiftId', 'date', 'venue', 'slot', 'fromId', 'from', 'toId', 'to', 'action', 'reason', 'fault', 'faultPersonId', 'noticeHours', 'note', 'by'],
   Requests: ['id', 'type', 'shiftId', 'fromId', 'toId', 'status', 'reason', 'createdAt', 'resolvedAt', 'note'],
+  Commands: ['at', 'command', 'date', 'venue', 'slot', 'person', 'time', 'to', 'reason', 'note', 'status', 'result'],
+  Upcoming: ['date', 'day', 'venue', 'slot', 'start', 'end', 'dj', 'status', 'notes', 'label'],
   Equipment: ['id', 'item', 'category', 'qty', 'notes', 'active'],
   Hires: ['id', 'itemId', 'qty', 'borrower', 'contact', 'out', 'due', 'returned', 'condition', 'linkedShiftId', 'notes']
 };

@@ -50,6 +50,8 @@ function setup() {
   ScriptApp.newTrigger('tick').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('daily').timeBased().atHour(10).everyDays(1).inTimezone(TZ).create();
   ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(ss).onEdit().create();
+  ScriptApp.newTrigger('processCommands').timeBased().everyMinutes(1).create();
+  refreshUpcoming_();
 
   Logger.log('Setup done.');
   Logger.log('Your desk link (keep it private): ' + props.getProperty('SITE_URL') + '#/desk?k=' + props.getProperty('ADMIN_KEY'));

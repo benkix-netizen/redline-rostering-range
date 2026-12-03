@@ -45,6 +45,12 @@ Victorian public holidays are worked out automatically (Easter, King's Birthday,
 - "Mark a night closed" lists public holidays on your regular nights for the next 6 months with one-tap Close buttons.
 - Hours report has a Public holiday column ("yes", or "from midnight" when a set runs into one) for holiday rates.
 
+## Changing the roster by voice (Claude on your phone)
+
+Two tabs in the HQ sheet keep this cheap:
+- **Upcoming**: next 21 days, one short row per set (refreshed every 15 min and after every change).
+- **Commands**: Claude appends one row (`book`, `off`, `cover`, `confirm`, `finish`, `times`, `close`, `reopen`). `processCommands` runs every minute through the normal rules (reasons, change log, emails) and writes `status` + `result` back. Claude never edits the roster tabs directly.
+
 ## Rules built in
 
 - Every change needs a reason. Red reasons (dropped, no-show, late, unapproved swap, left early) count against the DJ taken off; the rest don't.

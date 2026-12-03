@@ -6,7 +6,7 @@
 function doPost(e) {
   var body = {};
   try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return json_({ ok: false, error: 'Bad request' }); }
-  try { return json_(Object.assign({ ok: true }, route_(body))); }
+  try { var out = json_(Object.assign({ ok: true }, route_(body))); if (String(body.action || '').indexOf('admin.') === 0 && body.action !== 'admin.bootstrap' && body.action !== 'admin.hours') { _cache = {}; try { refreshUpcoming_(); } catch (e) {} } return out; }
   catch (err) { return json_({ ok: false, error: String(err.message || err) }); }
 }
 

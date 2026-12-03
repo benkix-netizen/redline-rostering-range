@@ -8,6 +8,8 @@
 
 function tick() {
   var n = now_();
+  try { refreshUpcoming_(); } catch (e) { /* keep going */ }
+  _cache = {};
   var all = rows_('Shifts');
   all.forEach(function (s) {
     if (!s.published || !s.personId || s.status === 'cancelled' || s.status === 'open') return;
@@ -90,7 +92,7 @@ function backup_() {
 function onSheetEdit(e) {
   try {
     var sh = e.range.getSheet().getName();
-    if (sh === 'ChangeLog') return;
+    if (sh === 'ChangeLog' || sh === 'Commands' || sh === 'Upcoming') return;
     var n = now_();
     append_('ChangeLog', { at: String(n.min), when: n.iso, shiftId: '', date: '', venue: '', slot: sh + '!' + e.range.getA1Notation(), fromId: '', from: e.oldValue || '', toId: '', to: e.value || '',
       action: 'manual edit', reason: '', fault: '', faultPersonId: '', noticeHours: '', note: 'Edited directly in the sheet — no reason given', by: (e.user && e.user.getEmail()) || 'someone' });

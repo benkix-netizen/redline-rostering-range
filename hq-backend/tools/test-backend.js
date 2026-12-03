@@ -172,5 +172,18 @@ r = env.post(Object.assign({ action: 'admin.generate', venue: 'DISC', month: '20
 r = env.post(Object.assign({ action: 'admin.bootstrap', from: '2027-01-01', to: '2027-01-06' }, K)); ok(!r.shifts.some(s => s.venue === 'DISC' && s.status !== 'cancelled'), 'no Discovery sets in the break');
 r = env.post(Object.assign({ action: 'admin.closeNight', venue: 'DISC', date: '2027-01-06', to: '2027-01-01' }, K)); ok(!r.ok, 'backwards range refused');
 r = env.post(Object.assign({ action: 'admin.reopenNight', venue: 'DISC', date: '2027-01-02', to: '2027-01-06' }, K)); ok(env.run("rows_('Closures').filter(function(c){return c.venue==='DISC'}).length") === 9, 'reopen part of the break');
+// Voice commands
+env.setNow(new Date('2026-12-04T04:00:00Z')); // Fri 4 Dec 3pm
+const cmd = (o) => { env.run("append_('Commands', " + JSON.stringify(o) + ")"); env.run('processCommands()'); return env.run("rows_('Commands').slice(-1)[0]"); };
+let c = cmd({ command: 'book', date: 'sat 12 dec', venue: 'lkf', slot: 'main', person: 'nova', reason: 'dropped', note: 'K-Otic work trip' });
+ok(c.status === 'done' && /Nova on Sat 12 Dec LKF Main/.test(c.result), 'voice book: ' + c.result);
+c = cmd({ command: 'book', date: '2026-12-12', venue: 'LKF', slot: 'main', person: 'Sef' }); ok(c.status === 'error' && /reason/i.test(c.result), 'voice book needs a reason to replace: ' + c.result);
+c = cmd({ command: 'book', date: '2026-12-12', venue: 'LKF', slot: '9pm', person: 'Sef' }); ok(c.status === 'error' && /Sets that night/.test(c.result), 'unknown slot lists the sets: ' + c.result);
+c = cmd({ command: 'finish', date: 'thu 3 dec', venue: 'LKF', slot: 'set 2', time: '1:30am' }); ok(c.status === 'done' && /1:30am/.test(c.result), 'voice finish: ' + c.result);
+c = cmd({ command: 'times', date: '2026-12-18', venue: 'LKF', slot: 'open', time: '21:00-22:00', reason: 'venue change' }); ok(c.status === 'done' && /9pm–10pm/.test(c.result), 'voice times: ' + c.result);
+c = cmd({ command: 'close', date: '2026-12-21', to: '2027-01-06', venue: 'LKF', note: 'Christmas break' }); ok(c.status === 'done' && /Closed LKF/.test(c.result), 'voice close range: ' + c.result);
+c = cmd({ command: 'book', date: 'tomorrow', venue: 'disc', slot: '', person: 'cl' }); ok(c.status === 'done' || /matches|already/.test(c.result), 'fuzzy person/venue: ' + c.result);
+const up = env.run("rows_('Upcoming')"); ok(up.length > 10 && up.some(u => u.slot === 'CLOSED') && up[0].date >= '2026-12-04', 'Upcoming tab: ' + up.length + ' rows, e.g. ' + JSON.stringify(up[0]));
+const vlog = env.run("rows_('ChangeLog').filter(function(l){return l.by==='Claude (voice)'})"); ok(vlog.length >= 3, 'voice changes are in the change log');
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exitCode = fails ? 1 : 0;

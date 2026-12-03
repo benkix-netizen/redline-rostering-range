@@ -48,7 +48,7 @@ function makeEnv(seed, opts) {
       newBlob: (b, t, n) => ({ b, t, n })
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    CacheService: { getScriptCache: () => { const m = {}; return { get: k => m[k] || null, put: (k, v) => { m[k] = v; } }; } },
+    CacheService: { getScriptCache: () => { const m = {}; return { get: k => m[k] || null, put: (k, v) => { m[k] = v; }, remove: k => { delete m[k]; } }; } },
     MailApp: { sendEmail: o => mails.push(o) },
     ScriptApp: { getService: () => ({ getUrl: () => 'https://script/exec' }) },
     DriveApp: {
@@ -59,7 +59,7 @@ function makeEnv(seed, opts) {
     Date: class extends Date { constructor(...a) { if (a.length) super(...a); else super(clock.getTime()); } static now() { return clock.getTime(); } }
   };
   vm.createContext(ctx);
-  ['Core', 'Schema', 'Data', 'Roster', 'Mail', 'Api', 'Jobs', 'Setup'].forEach(f =>
+  ['Core', 'Schema', 'Data', 'Roster', 'Mail', 'Api', 'Jobs', 'Setup', 'Voice'].forEach(f =>
     vm.runInContext(fs.readFileSync(__dirname + '/../apps-script/' + f + '.gs', 'utf8'), ctx, { filename: f + '.gs' }));
   return {
     ctx, sheets, mails, files, props,
