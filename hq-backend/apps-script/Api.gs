@@ -60,6 +60,12 @@ function route_(b) {
     case 'admin.setAflFriday': { var o = holidayOverrides_(); if (b.date) o['afl' + b.year] = b.date; else delete o['afl' + b.year]; PropertiesService.getScriptProperties().setProperty('HOLIDAY_OVERRIDES', JSON.stringify(o)); return { overrides: o }; }
     case 'admin.closeNight': return b.to ? closeRange_(b.venue, b.date, b.to, b.note, by) : closeNight_(b.venue, b.date, b.note, by);
     case 'admin.reopenNight': return b.to ? reopenRange_(b.venue, b.date, b.to, by) : reopenNight_(b.venue, b.date, by);
+    case 'admin.monthEnd': return monthEnd_(b.month);
+    case 'admin.markChecked': return markChecked_(b.month, b.venue, !!b.on);
+    case 'admin.askDjs': return askDjsToConfirm_(b.month, b.venue);
+    case 'admin.createInvoice': return createInvoice_(b.month, b.venue);
+    case 'admin.logTracker': return logToTracker_(b.invoiceId, b.payoutTotal);
+    case 'admin.saveBilling': { var cur = find_('Billing', 'venue', b.billing.venue); if (cur) { Object.keys(b.billing).forEach(function (k) { cur[k] = b.billing[k]; }); update_('Billing', cur); } else append_('Billing', b.billing); return {}; }
     case 'admin.hours': return { rows: RL.hoursReport(b.month, rows_('Shifts'), RL.indexBy(rows_('People'), 'id'), holidayOverrides_()) };
     case 'admin.sendLineup': return { sent: sendLineup_(b.venue, b.from, b.to) };
     case 'admin.nudge': return { sent: nudgeAvailability_(b.month, true) };
@@ -312,6 +318,14 @@ function linkPage_(p) {
         return page_('What time did you finish?', RL.prettyDate(s.date) + ' · ' + s.venue + ' (scheduled ' + RL.prettyTime(s.end) + ')',
           '<form method="get" action="' + action + '">' + hidden + '<input name="t" type="time" required value="' + esc_(s.end) + '" style="font-size:22px;padding:10px;width:100%;box-sizing:border-box"><button style="margin-top:14px;width:100%;padding:14px;font-size:17px;font-weight:700;background:#e10600;color:#fff;border:0;border-radius:10px">Save</button></form>');
       case 'confirmall': { var c = confirmMonth_(p.p, p.m); return page_('Locked in ✅', c ? 'Confirmed ' + c + ' set' + (c > 1 ? 's' : '') + ' for ' + monthLabel_(p.m) + '. See you there!' : 'Already confirmed — nothing left to do.'); }
+      case 'monthok': djMonthReply_(p.p, p.m, p.v, true, ''); return page_('Thanks ✅', 'Logged: your ' + RL.monthName(p.m) + ' sets at ' + p.v + ' are correct.');
+      case 'monthfix': {
+        if (p.t) { djMonthReply_(p.p, p.m, p.v, false, p.t); return page_('Thanks', 'Buttons has your note and will fix it before invoicing.'); }
+        var act = ScriptApp.getService().getUrl();
+        var hid = Object.keys(p).map(function (k) { return '<input type="hidden" name="' + esc_(k) + '" value="' + esc_(p[k]) + '">'; }).join('');
+        return page_('What’s wrong?', 'Tell Buttons which night and what actually happened (who played, what time you finished).',
+          '<form method="get" action="' + act + '">' + hid + '<textarea name="t" required style="width:100%;min-height:120px;font-size:16px;padding:10px;box-sizing:border-box"></textarea><button style="margin-top:14px;width:100%;padding:14px;font-size:17px;font-weight:700;background:#e10600;color:#fff;border:0;border-radius:10px">Send to Buttons</button></form>');
+      }
       case 'take': { var t = takeCover_(p.r, p.p); return page_(t.ok ? "You're on 🙌" : 'Too slow!', t.msg); }
       case 'swapok': { var a = decideSwap_(p.r, true, 'admin (email)'); return page_('Done', a.msg); }
       case 'swapno': { var d = decideSwap_(p.r, false, 'admin (email)'); return page_('Done', d.msg); }

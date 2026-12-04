@@ -482,12 +482,98 @@ var RL = (function () {
     return null;
   }
 
+  // ---------------------------------------------------------------- invoicing
+
+  function money(n) { return '$' + (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  /** "Fri-6/11/26" like the invoice templates. */
+  function invDate(iso) { var d = new Date(dayNum(iso) * 86400000); return weekday(iso).slice(0, 3) + '-' + d.getUTCDate() + '/' + (d.getUTCMonth() + 1) + '/' + String(d.getUTCFullYear()).slice(2); }
+  function monthName(m) { return ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+m.slice(5, 7) - 1]; }
+
+  /** Billable hours for a set: actual finish if known, rounded to the quarter hour, 1-hour minimum. */
+  function billHours(s, minHours) {
+    var h = s.actualEnd ? hours({ date: s.date, start: s.start, end: s.actualEnd }) : hours(s);
+    h = Math.round(h * 4) / 4;
+    return Math.max(h, +minHours || 1);
+  }
+
+  /**
+   * Invoice lines for one venue and month, laid out like Benki's templates.
+   *  bills 'all'  (Discovery): one "DJ set" line per set, any DJ; subcontractor payouts for other DJs.
+   *  bills 'me'   (LKF / Yum Sing): per week, the nightly extra (Thursday Equipment + Management)
+   *               then a line per regular night with only Benki's own hours (zero lines kept).
+   * Public holiday nights use phRate. monthlyFee "label|amount" adds an Additional services line.
+   */
+  function invoiceLines(month, b, shifts, slots, closures, peopleById, overrides) {
+    var rate = +b.rate || 100, ph = +b.phRate || rate, minH = +b.minHours || 1;
+    var sets = (shifts || []).filter(function (s) { return s.venue === b.venue && String(s.date).slice(0, 7) === month && norm(s.status) !== 'cancelled' && s.personId; })
+      .sort(function (a, c) { return window_(a)[0] - window_(c)[0]; });
+    var priceFor = function (iso) { var n = nightInfo(iso, overrides); return n && n.kind === 'holiday' ? ph : rate; };
+    var lines = [], payouts = {}, first = true;
+    var sec = function () { var t = first ? 'Technical services' : ''; first = false; return t; };
+    if (norm(b.bills) === 'me') {
+      var mine = {}; sets.forEach(function (s) { if (s.personId === b.personId) mine[s.date] = (mine[s.date] || 0) + billHours(s, minH); });
+      var shut = {}; (closures || []).forEach(function (c) { if (c.venue === b.venue) shut[c.date] = 1; });
+      var days = {}; (slots || []).forEach(function (t) { if (t.venue === b.venue && norm(t.active) !== 'no') days[norm(t.weekday)] = 1; });
+      var extra = String(b.nightlyExtra || '').split('|'); // "Thursday|Equipment + Management|125"
+      var y = +month.slice(0, 4), m = +month.slice(5, 7), last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      var week = [];
+      var flush = function () { if (week.length) { if (lines.length) lines.push(null); lines = lines.concat(week); week = []; } };
+      for (var d = 1; d <= last; d++) {
+        var iso = month + '-' + pad(d), wd = norm(weekday(iso));
+        if (wd === 'monday') flush();
+        if (!days[wd] || shut[iso]) continue;
+        if (extra.length === 3 && norm(extra[0]) === wd) week.push({ section: '', date: iso, item: extra[1], qty: 1, price: +extra[2] });
+        var h = mine[iso] || 0;
+        if (h || norm(b.zeroLines) !== 'no') week.push({ section: '', date: iso, item: b.item || 'Consult', qty: h, price: priceFor(iso) });
+      }
+      flush();
+      // Own sets on nights that aren't regular (e.g. a long-weekend Sunday) still get billed.
+      Object.keys(mine).forEach(function (iso) { if (!days[norm(weekday(iso))]) lines.push({ section: '', date: iso, item: b.item || 'Consult', qty: mine[iso], price: priceFor(iso) }); });
+    } else {
+      sets.forEach(function (s) {
+        var h = billHours(s, minH);
+        lines.push({ section: '', date: s.date, item: b.item || 'DJ set', qty: h, price: priceFor(s.date), who: (peopleById[s.personId] || {}).name });
+        if (s.personId !== b.personId) {
+          var p = payouts[s.personId] = payouts[s.personId] || { personId: s.personId, name: (peopleById[s.personId] || {}).name || s.personId, hours: 0, sets: 0 };
+          p.hours += h; p.sets++;
+        }
+      });
+    }
+    var fee = String(b.monthlyFee || '').split('|');
+    if (fee.length === 2 && +fee[1]) {
+      var feeDate = sets.length ? sets[0].date : month + '-01';
+      lines.push(null);
+      lines.push({ section: 'Additional services', date: feeDate, item: monthName(month) + ' ' + fee[0], qty: 1, price: +fee[1] });
+    }
+    lines.forEach(function (l) { if (l && !l.section && l === lines.filter(Boolean)[0]) l.section = 'Technical services'; });
+    var total = lines.reduce(function (t, l) { return t + (l ? l.qty * l.price : 0); }, 0);
+    var pr = +b.payoutRate || 0;
+    var pays = Object.keys(payouts).map(function (k) { var p = payouts[k]; p.amount = p.hours * pr; p.superEstimate = Math.round(p.amount * 0.12 * 100) / 100; return p; });
+    return { venue: b.venue, month: month, lines: lines, total: total, payouts: pays, payoutTotal: pays.reduce(function (t, p) { return t + p.amount; }, 0) };
+  }
+
+  /** Things to check before invoicing a venue's month. */
+  function monthIssues(month, venue, shifts, peopleById, todayIso) {
+    var out = [];
+    (shifts || []).forEach(function (s) {
+      if (s.venue !== venue || String(s.date).slice(0, 7) !== month || norm(s.status) === 'cancelled') return;
+      var who = (peopleById[s.personId] || {}).name || '';
+      var label = prettyDate(s.date) + ' ' + prettyTime(s.start) + '–' + prettyTime(s.end) + (who ? ' · ' + who : '');
+      if (!s.personId) { if (s.date < todayIso) out.push({ id: s.id, kind: 'empty', text: label + ': nobody on this set — was it played?' }); return; }
+      if (s.date >= todayIso) { out.push({ id: s.id, kind: 'future', text: label + ': hasn’t happened yet' }); return; }
+      if (!s.actualEnd) out.push({ id: s.id, kind: 'no finish', text: label + ': no finish time — scheduled time will be used' });
+      else if (s.endSource === 'auto') out.push({ id: s.id, kind: 'auto', text: label + ': nobody answered “finished at?” — scheduled time used' });
+      if (norm(s.status) !== 'confirmed') out.push({ id: s.id, kind: 'unconfirmed', text: label + ': never confirmed — check they actually played' });
+    });
+    return out;
+  }
+
   return {
     norm: norm, roleGroup: roleGroup, splitList: splitList, toMin: toMin, fmtMin: fmtMin, prettyTime: prettyTime,
     dayNum: dayNum, isoFromDayNum: isoFromDayNum, weekday: weekday, prettyDate: prettyDate,
     window: window_, hours: hours, overlaps: overlaps, indexBy: indexBy,
     blockReason: blockReason, availability: availability, conflicts: conflicts,
-    reliability: reliability, noticeHours: noticeHours, stampMin: stampMin, availDeadline: availDeadline, punctuality: punctuality, expectedFor: expectedFor, recentMonths: recentMonths, vicHolidays: vicHolidays, nightInfo: nightInfo, phFlag: phFlag, nightFromTemplate: nightFromTemplate, easterSunday: easterSunday, rank: rank, autofill: autofill, generateMonth: generateMonth, hoursReport: hoursReport,
+    reliability: reliability, noticeHours: noticeHours, stampMin: stampMin, availDeadline: availDeadline, punctuality: punctuality, expectedFor: expectedFor, recentMonths: recentMonths, vicHolidays: vicHolidays, nightInfo: nightInfo, phFlag: phFlag, nightFromTemplate: nightFromTemplate, invoiceLines: invoiceLines, monthIssues: monthIssues, billHours: billHours, money: money, invDate: invDate, monthName: monthName, easterSunday: easterSunday, rank: rank, autofill: autofill, generateMonth: generateMonth, hoursReport: hoursReport,
     FAULT_REASONS: ['dropped', 'no-show', 'late', 'unapproved swap', 'left early'],
     NO_FAULT_REASONS: ['venue change', 'venue cancelled', 'my call', 'approved swap', 'booking fix', 'cover arranged', 'new booking']
   };

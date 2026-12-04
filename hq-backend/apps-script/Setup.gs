@@ -8,6 +8,8 @@ var DEFAULTS = {
   OFFENDER_THRESHOLD: '4',
   AVAIL_DEADLINE_DAY: '25',
   AVAIL_TRACK_FROM: '2026-12',
+  INVOICE_FOLDER_ID: '1Z0X5G9Y5cGGZ5ps5PjVBsrjm4u6XrNpY',  // shared invoices folder
+  TRACKER_ID: '1mqcUfxb4JWZhon2fBlOezaWFdIqS8afghQGJeGjC8sc',         // [2026] Benki Income & Expense Tracker
   HOLIDAY_OVERRIDES: '{}',      // e.g. {"afl2027":"2027-09-24"} once the AFL confirms Grand Final Friday  // first month late availability is tracked (earlier months weren't in this system)   // availability for a month is due on this day of the month before
   MAIL_MODE: 'test',           // 'test' sends every email to you only; switch to 'live' when happy
   LEGACY_LKF: '18k60OYTIlCBkWXOLs4rSb-NsxnWrjwNsQlfjnWpqZwA',

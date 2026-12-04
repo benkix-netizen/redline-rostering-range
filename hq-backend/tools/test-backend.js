@@ -185,5 +185,39 @@ c = cmd({ command: 'close', date: '2026-12-21', to: '2027-01-06', venue: 'LKF', 
 c = cmd({ command: 'book', date: 'tomorrow', venue: 'disc', slot: '', person: 'cl' }); ok(c.status === 'done' || /matches|already/.test(c.result), 'fuzzy person/venue: ' + c.result);
 const up = env.run("rows_('Upcoming')"); ok(up.length > 10 && up.some(u => u.slot === 'CLOSED') && up[0].date >= '2026-12-04', 'Upcoming tab: ' + up.length + ' rows, e.g. ' + JSON.stringify(up[0]));
 const vlog = env.run("rows_('ChangeLog').filter(function(l){return l.by==='Claude (voice)'})"); ok(vlog.length >= 3, 'voice changes are in the change log');
+// Month end + invoicing (fresh environment)
+{
+  const env2 = makeEnv(seed, { now: new Date('2026-12-31T23:00:00Z'), props: { TRACKER_ID: 'TRACKER' }, folderFiles: ['B0263 - Golden Ladle pty ltd (November 2026).pdf', 'B0262 - x', 'QUOTE 261122 - TAG'] });
+  const K2 = { key: 'adminkey' };
+  let m = env2.post(Object.assign({ action: 'admin.monthEnd', month: '2026-12' }, K2));
+  const disc = m.venues.find(v => v.venue === 'DISC'), lkf = m.venues.find(v => v.venue === 'LKF');
+  ok(m.ok && disc.preview.total === 2100 && lkf.preview.total === 1700, 'December previews: DISC ' + disc.preview.total + ', LKF ' + lkf.preview.total);
+  ok(disc.issues.some(i => i.kind === 'no finish'), 'issues flagged: ' + disc.issues.length);
+  let c = env2.post(Object.assign({ action: 'admin.createInvoice', month: '2026-12', venue: 'DISC' }, K2)); ok(!c.ok && /Checked/.test(c.error), 'must tick checked first');
+  env2.mails.length = 0;
+  let a = env2.post(Object.assign({ action: 'admin.askDjs', month: '2026-12', venue: 'DISC' }, K2)); ok(a.sent === 2 && env2.mails.every(x => /Check your December sets/.test(x.subject)), 'DJs asked to confirm: ' + a.sent);
+  const lk = env2.mails[0].htmlBody.match(/href="([^"]+monthfix[^"]+)"/)[1].replace(/&amp;/g, '&');
+  const prm = Object.fromEntries(new URL(lk).searchParams); let pg = env2.get(prm); ok(/What’s wrong/.test(pg.html), 'fix form'); pg = env2.get(Object.assign({}, prm, { t: 'I finished 10pm on the 4th' })); ok(/Thanks/.test(pg.html), 'flag recorded');
+  env2.post(Object.assign({ action: 'admin.markChecked', month: '2026-12', venue: 'DISC', on: true }, K2));
+  c = env2.post(Object.assign({ action: 'admin.createInvoice', month: '2026-12', venue: 'DISC' }, K2));
+  ok(c.ok && c.invoice.number === 'B0264', 'invoice number B0264: ' + (c.invoice || {}).number + (c.error || ''));
+  const sheet = env2.copies[c.invoice.sheetId];
+  ok(sheet.title === 'B0264 - Golden Ladle pty ltd (December 2026)', 'sheet title: ' + sheet.title);
+  ok(sheet.cells['14,1'] === 'Technical services' && sheet.cells['14,2'] === 'Fri-4/12/26' && sheet.cells['14,7'] === '=F14*E14' && sheet.cells['43,7'] === '=sum(G14:G42)', 'lines + formulas written, total row kept at 43');
+  ok(sheet.cells['23,1'] === 'Additional services' && /December management fee/.test(sheet.cells['23,3']) && sheet.cells['30,2'] === '' , 'fee line + unused rows cleared');
+  ok(/size=A4/.test(env2.fetched[0]) && /gridlines=false/.test(env2.fetched[0]) && /scale=4/.test(env2.fetched[0]), 'PDF: A4, fit page, no gridlines');
+  const dr = env2.drafts[0]; ok(/^admin@/.test(dr.to) && dr.subj === 'DJ invoice December' && /Dear Mike,/.test(dr.body) && /invoice B0264 for DJ services provided in December at Discovery Fusion BBQ/.test(dr.body) && dr.o.attachments.length === 1, 'Gmail draft (not sent): ' + dr.subj);
+  ok(env2.files.some(f => f.n === 'B0264 - Golden Ladle pty ltd (December 2026).pdf'), 'PDF named without underscores');
+  c = env2.post(Object.assign({ action: 'admin.createInvoice', month: '2026-12', venue: 'DISC' }, K2)); ok(!c.ok && /Already invoiced/.test(c.error), 'no double invoice');
+  const invId = env2.run("rows_('Invoices')[0].id");
+  let t = env2.post(Object.assign({ action: 'admin.logTracker', invoiceId: invId, payoutTotal: 1200 }, K2));
+  ok(t.ok && t.rows === 2, 'tracker rows');
+  const tr = env2.trackerRows.slice(-2);
+  ok(tr[0].join('|') === '1/1/27|Income|Client Income|DISCOVERY|DJ/Event services|$2,100.00|264||1/1/27|Jan 2027|202701' && tr[1][4] === 'DJ payout - DISCOVERY' && tr[1][5] === '$1,200.00' && tr[1][7] === 'Linked cost against invoice 264 (DISCOVERY)', 'tracker formats: ' + tr[0].join('|'));
+  t = env2.post(Object.assign({ action: 'admin.logTracker', invoiceId: invId }, K2)); ok(!t.ok, 'no double tracker log');
+  env2.post(Object.assign({ action: 'admin.markChecked', month: '2026-12', venue: 'LKF', on: true }, K2));
+  c = env2.post(Object.assign({ action: 'admin.createInvoice', month: '2026-12', venue: 'LKF' }, K2)); ok(c.ok && c.invoice.number === 'B0265', 'LKF invoice B0265');
+  const dr2 = env2.drafts[1]; ok(/^invoices@/.test(dr2.to) && /Hi Usama,/.test(dr2.body), 'LKF draft to Yum Sing');
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
 process.exitCode = fails ? 1 : 0;

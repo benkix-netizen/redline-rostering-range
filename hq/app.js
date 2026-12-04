@@ -87,11 +87,11 @@
       return;
     }
     var tab = route.path[1] || 'roster';
-    var tabs = [['roster', 'Roster'], ['events', 'Events'], ['people', 'People'], ['log', 'Changes'], ['hours', 'Hours'], ['setup', 'Setup']]
+    var tabs = [['roster', 'Roster'], ['events', 'Events'], ['people', 'People'], ['log', 'Changes'], ['month', 'Month end'], ['hours', 'Hours'], ['setup', 'Setup']]
       .map(function (t) { return '<a href="#/desk/' + (t[0] === 'roster' ? '' : t[0]) + '"' + (t[0] === tab ? ' aria-current="page"' : '') + '>' + t[1] + '</a>'; }).join('');
     var main = shell('Booking desk', tabs, '<p class="muted">Loading the roster…</p>');
     var go = function () {
-      ({ roster: deskRoster, events: deskEvents, people: deskPeople, log: deskLog, hours: deskHours, setup: deskSetup }[tab] || deskRoster)(main);
+      ({ roster: deskRoster, events: deskEvents, people: deskPeople, log: deskLog, month: deskMonth, hours: deskHours, setup: deskSetup }[tab] || deskRoster)(main);
     };
     if (D) return go();
     api('admin.bootstrap', { key: deskKey }).then(function (r) { D = r; go(); }).catch(function (e) {
@@ -538,6 +538,52 @@
         return '<tr><td><b>' + esc(r.name) + '</b></td><td>' + r.onTime + '</td><td class="' + (r.late ? 'warn' : '') + '">' + r.late + (r.late ? ' <span class="small muted">(' + r.daysLate + ' days)</span>' : '') + '</td><td class="' + (r.missing ? 'bad' : '') + '">' + r.missing + '</td>' +
           months.map(function (m) { var x = r.months[m]; if (!x) return '<td></td>'; var c = STATUS_CELL[x.status] || ['', '']; return '<td class="' + c[0] + '" title="' + esc(x.status) + '">' + (x.status === 'late' ? x.days + 'd late' : c[1]) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</table></div>' : '<div class="empty">Nothing to show yet.</div>');
+  }
+
+  // ---------------------------------------------------------------- month end (check → invoice → tracker)
+  var meMonth = null;
+  function deskMonth(main) {
+    if (!meMonth && DEMO) meMonth = D.now.date.slice(0, 7);
+    if (!meMonth) { var d = new Date(Date.UTC(+D.now.date.slice(0, 4), +D.now.date.slice(5, 7) - 2, 1)); meMonth = d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2); }
+    main.innerHTML = '<p class="muted">Loading…</p>';
+    adm('admin.monthEnd', { month: meMonth }).then(function (r) {
+      var html = '<div class="week-bar"><h2>Month end · ' + esc(monthName(meMonth)) + '</h2><button class="btn sm" data-m="-1">‹ Prev</button><button class="btn sm" data-m="1">Next ›</button></div>' +
+        '<p class="muted">For each venue: check the sets, then create the invoice. Creating makes the invoice sheet from last month’s, a one-page A4 PDF (no gridlines) and a Gmail draft in your Redline inbox — nothing is sent. Tracker rows are only written when you tap “Log to tracker”.</p>';
+      r.venues.forEach(function (v) {
+        var pv = v.preview, inv = v.invoice;
+        var issues = v.issues.filter(function (i) { return i.kind !== 'future'; }), future = v.issues.length - issues.length;
+        var dj = v.djConfirms || [];
+        html += '<section class="card stack" style="margin-top:16px"><div class="row spread"><h2>' + esc(venueName(v.venue)) + '</h2><span class="muted">' + esc(v.client) + '</span></div>' +
+          '<h3>1 · Check</h3>' +
+          (future ? '<p class="warn small">' + future + ' set' + (future > 1 ? 's haven’t' : ' hasn’t') + ' happened yet — invoice after the month ends.</p>' : '') +
+          (issues.length ? '<ul class="list">' + issues.map(function (i) { return '<li class="row spread"><span class="small">' + esc(i.text) + '</span><button class="btn sm" data-open="' + esc(i.id) + '">Fix</button></li>'; }).join('') + '</ul>' : '<p class="good small">No problems found.</p>') +
+          '<div class="row"><button class="btn sm" data-ask="' + esc(v.venue) + '">Ask DJs to confirm their sets</button>' +
+          (dj.length ? '<span class="small muted">' + dj.map(function (c) { return esc(pname(c.personId)) + ' ' + (c.status === 'confirmed' ? '<span class="good">✓</span>' : c.status === 'flagged' ? '<span class="bad">flagged: ' + esc(c.note) + '</span>' : '<span class="muted">waiting</span>'); }).join(' · ') + '</span>' : '') + '</div>' +
+          '<label class="row" style="margin-top:4px"><input type="checkbox" data-check="' + esc(v.venue) + '"' + (v.checked ? ' checked' : '') + (inv ? ' disabled' : '') + '> <b>I’ve checked ' + esc(v.venue) + '’s sets and times</b></label>' +
+          '<h3>2 · Invoice</h3>' +
+          '<div class="scroll-x"><table><tr><th></th><th>Date</th><th>Item</th><th>Qty/hrs</th><th>Price</th><th>Total</th></tr>' + pv.lines.map(function (l) {
+            if (!l) return '<tr><td colspan="6" style="padding:3px"></td></tr>';
+            return '<tr><td class="small muted">' + esc(l.section) + '</td><td>' + esc(RL.invDate(l.date)) + '</td><td>' + esc(l.item) + (l.who ? ' <span class="small muted">· ' + esc(l.who) + '</span>' : '') + '</td><td>' + l.qty + '</td><td class="' + (l.price > 125 ? 'warn' : '') + '">' + l.price + '</td><td>' + (l.qty * l.price) + '</td></tr>';
+          }).join('') + '<tr><td colspan="5" style="text-align:right"><b>GRAND TOTAL</b></td><td><b>' + esc(RL.money(pv.total)) + '</b></td></tr></table></div>' +
+          (pv.payouts.length ? '<p class="small"><b>DJ payouts</b> (what each should invoice you): ' + pv.payouts.map(function (p) { return esc(p.name) + ' ' + p.hours + ' h = ' + esc(RL.money(p.amount)); }).join(' · ') +
+            '. <span class="warn">Super estimate (12%): ' + esc(RL.money(pv.payouts.reduce(function (t, p) { return t + p.superEstimate; }, 0))) + '</span> — see note below.</p>' : '') +
+          (inv ? '<div class="banner" style="border-left-color:var(--green);background:rgba(61,220,151,.1)"><b>' + esc(inv.number) + ' created</b> · ' + esc(RL.money(+inv.total)) + '. The Gmail draft is in your Redline inbox — check it and hit send.' +
+              (inv.sheetId ? ' <a href="https://docs.google.com/spreadsheets/d/' + esc(inv.sheetId) + '/edit" target="_blank" rel="noopener">Open sheet</a>' : '') + '</div>' +
+              '<h3>3 · Tracker</h3>' + (inv.trackerLogged ? '<p class="good small">Logged to the tracker ' + esc(inv.trackerLogged) + '.</p>' :
+              '<div class="row">' + (pv.payouts.length ? '<label class="f">DJ payout total (match their invoices)<input class="in" style="max-width:160px" data-pay="' + esc(inv.id) + '" value="' + esc(inv.payoutTotal) + '"></label>' : '') +
+              '<button class="btn go" style="align-self:flex-end" data-log="' + esc(inv.id) + '">Log to tracker</button></div><p class="small muted">Adds the income row' + (pv.payouts.length ? ' and the linked DJ payout row' : '') + ' to your 2026 tracker, dated today, in its own formats.</p>')
+            : '<button class="btn go" data-create="' + esc(v.venue) + '"' + (v.checked ? '' : ' disabled') + '>Create invoice + Gmail draft</button>' + (v.checked ? '' : ' <span class="small muted">Tick “checked” first.</span>')) +
+          '</section>';
+      });
+      html += '<details class="card" style="margin-top:20px"><summary><b>About super on DJ payouts</b></summary><p class="small" style="margin-top:8px">The ATO treats DJs paid to perform as employees for super, even with an ABN and their own invoices. When you engage Clinton or Mu yourself and pay them, you’re likely the one who owes 12% super into their fund, within 7 business days of paying them (Payday Super, from 1 July 2026). The estimate above is 12% of their payout. This isn’t advice — confirm the arrangement with your accountant.</p></details>';
+      main.innerHTML = html;
+      main.querySelectorAll('[data-m]').forEach(function (b) { b.onclick = function () { meMonth = addMonths(meMonth, +b.dataset.m); deskMonth(main); }; });
+      main.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { slotSheet(b.dataset.open); }; });
+      main.querySelectorAll('[data-check]').forEach(function (c) { c.onchange = function () { adm('admin.markChecked', { month: meMonth, venue: c.dataset.check, on: c.checked }).then(function () { deskMonth(main); }).catch(fail); }; });
+      main.querySelectorAll('[data-ask]').forEach(function (b) { b.onclick = function () { adm('admin.askDjs', { month: meMonth, venue: b.dataset.ask }).then(function (r) { toast(r.sent + ' DJ' + (r.sent === 1 ? '' : 's') + ' emailed their sets to confirm'); deskMonth(main); }).catch(fail); }; });
+      main.querySelectorAll('[data-create]').forEach(function (b) { b.onclick = function () { b.disabled = true; b.textContent = 'Creating…'; adm('admin.createInvoice', { month: meMonth, venue: b.dataset.create }).then(function (r) { toast(r.invoice.number + ' created — Gmail draft ready'); deskMonth(main); }).catch(function (e) { b.disabled = false; b.textContent = 'Create invoice + Gmail draft'; fail(e); }); }; });
+      main.querySelectorAll('[data-log]').forEach(function (b) { b.onclick = function () { var i = main.querySelector('[data-pay="' + b.dataset.log + '"]'); adm('admin.logTracker', { invoiceId: b.dataset.log, payoutTotal: i ? i.value.replace(/[$,]/g, '') : '' }).then(function (r) { toast(r.rows + ' tracker row' + (r.rows > 1 ? 's' : '') + ' added'); deskMonth(main); }).catch(fail); }; });
+    }).catch(fail);
   }
 
   // ---------------------------------------------------------------- hours tab

@@ -45,6 +45,16 @@ Victorian public holidays are worked out automatically (Easter, King's Birthday,
 - "Mark a night closed" lists public holidays on your regular nights for the next 6 months with one-tap Close buttons.
 - Hours report has a Public holiday column ("yes", or "from midnight" when a set runs into one) for holiday rates.
 
+## Month end and invoicing (Month end tab)
+
+For each venue in the **Billing** tab:
+1. **Check**: problems listed (no finish time, nobody answered "finished at?", unconfirmed or empty past sets). "Ask DJs to confirm their sets" emails each DJ their list with ✅ All correct / ✏️ Something's wrong. Tick "I've checked".
+2. **Invoice**: preview built like the real invoices — Discovery: a "DJ set" line per set + monthly management fee; LKF: Thursday Equipment + Management $125 + your own "Consult" hours per night (public holidays $150). Actual finish times, 1-hour minimum. **Create** copies last month's invoice sheet into the invoices folder (next B-number across all clients, rows never deleted), exports a one-page A4 PDF with no gridlines, and leaves a Gmail draft in the Redline inbox. Nothing is sent.
+3. **Tracker**: "Log to tracker" writes the income row and the linked DJ payout row to the 2026 tracker in its formats (d/m/yy, $X.XX, ref without the B).
+DJ payouts and a 12% super estimate are shown for subcontracted sets (Clinton, Mu).
+
+Setup: share the invoices folder and the 2026 tracker with benki@redlineartistry.com (editor). Email wording, recipients, rates and template are editable in the Billing tab ({no}, {month}, {venue} placeholders).
+
 ## Changing the roster by voice (Claude on your phone)
 
 Two tabs in the HQ sheet keep this cheap:

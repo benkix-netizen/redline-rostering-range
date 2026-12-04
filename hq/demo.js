@@ -88,6 +88,32 @@ var Demo = (function () {
       return { added: made.length };
     },
     'admin.setAflFriday': function (b) { HO['afl' + b.year] = b.date; return { overrides: HO }; },
+    'admin.monthEnd': function (b) {
+      var P = RL.indexBy(D.people, 'id');
+      return { month: b.month, venues: D.billing.map(function (bl) {
+        return { venue: bl.venue, client: bl.client, preview: RL.invoiceLines(b.month, bl, D.shifts, D.slots, D.closures, P, HO),
+          issues: RL.monthIssues(b.month, bl.venue, D.shifts, P, NOW.date),
+          checked: D.monthChecks.some(function (c) { return c.month === b.month && c.venue === bl.venue && !c.personId; }),
+          djConfirms: D.monthChecks.filter(function (c) { return c.month === b.month && c.venue === bl.venue && c.personId; }),
+          invoice: D.invoices.filter(function (i) { return i.month === b.month && i.venue === bl.venue; })[0] || null };
+      }) };
+    },
+    'admin.markChecked': function (b) { D.monthChecks = D.monthChecks.filter(function (c) { return !(c.month === b.month && c.venue === b.venue && !c.personId); }); if (b.on) D.monthChecks.push({ month: b.month, venue: b.venue, personId: '', status: 'checked' }); return {}; },
+    'admin.askDjs': function (b) {
+      var ids = {}; D.shifts.forEach(function (s) { if (s.venue === b.venue && s.date.slice(0, 7) === b.month && s.personId && s.personId !== 'P001') ids[s.personId] = 1; });
+      Object.keys(ids).forEach(function (pid, i) { D.monthChecks.push({ month: b.month, venue: b.venue, personId: pid, status: i === 0 ? 'confirmed' : 'waiting', note: '' }); });
+      return { sent: Object.keys(ids).length };
+    },
+    'admin.createInvoice': function (b) {
+      if (!D.monthChecks.some(function (c) { return c.month === b.month && c.venue === b.venue && !c.personId; })) throw new Error('Tick “Checked” for ' + b.venue + ' first.');
+      var bl = D.billing.filter(function (x) { return x.venue === b.venue; })[0];
+      var pv = RL.invoiceLines(b.month, bl, D.shifts, D.slots, D.closures, RL.indexBy(D.people, 'id'), HO);
+      var num = 'B0' + (264 + D.invoices.length);
+      var inv = { id: id('I'), month: b.month, venue: b.venue, number: num, date: NOW.date, total: String(pv.total), payoutTotal: String(pv.payoutTotal), trackerLogged: '' };
+      D.invoices.push(inv);
+      return { invoice: inv, sheetUrl: '', pdfUrl: '' };
+    },
+    'admin.logTracker': function (b) { var inv = by('id', b.invoiceId, D.invoices); inv.trackerLogged = NOW.iso; inv.payoutTotal = String(b.payoutTotal != null ? b.payoutTotal : inv.payoutTotal); return { rows: +inv.payoutTotal ? 2 : 1 }; },
     'admin.closeNight': function (b) {
       if (b.to && b.to !== b.date) {
         if (b.to < b.date) throw new Error('The end date is before the start date');

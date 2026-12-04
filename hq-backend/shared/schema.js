@@ -13,6 +13,9 @@ var SCHEMA = {
   Requests: ['id', 'type', 'shiftId', 'fromId', 'toId', 'status', 'reason', 'createdAt', 'resolvedAt', 'note'],
   Commands: ['at', 'command', 'date', 'venue', 'slot', 'person', 'time', 'to', 'reason', 'note', 'status', 'result'],
   Upcoming: ['date', 'day', 'venue', 'slot', 'start', 'end', 'dj', 'status', 'notes', 'label'],
+  Billing: ['venue', 'client', 'titleName', 'clientAbn', 'bills', 'personId', 'item', 'rate', 'phRate', 'minHours', 'nightlyExtra', 'monthlyFee', 'zeroLines', 'templateId', 'emailTo', 'emailCc', 'emailBcc', 'subject', 'greeting', 'body', 'signoff', 'trackerParty', 'payoutRate', 'active'],
+  Invoices: ['id', 'month', 'venue', 'number', 'date', 'total', 'sheetId', 'pdfId', 'draftId', 'createdAt', 'trackerLogged', 'payoutTotal', 'notes'],
+  MonthChecks: ['month', 'venue', 'personId', 'status', 'at', 'note'],
   Equipment: ['id', 'item', 'category', 'qty', 'notes', 'active'],
   Hires: ['id', 'itemId', 'qty', 'borrower', 'contact', 'out', 'due', 'returned', 'condition', 'linkedShiftId', 'notes']
 };
