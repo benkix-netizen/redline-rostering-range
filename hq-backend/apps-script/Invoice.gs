@@ -49,9 +49,9 @@ function markChecked_(month, venue, on) {
 function askDjsToConfirm_(month, venue) {
   var sets = rows_('Shifts').filter(function (s) { return s.venue === venue && String(s.date).slice(0, 7) === month && s.personId && s.status !== 'cancelled' && s.published; });
   var per = {}; sets.forEach(function (s) { (per[s.personId] = per[s.personId] || []).push(s); });
-  var sent = 0, admin = RL.norm(prop_('ADMIN_EMAIL'));
+  var sent = 0, admin = RL.norm(prop_('ADMIN_EMAIL')), me = (rows_('Billing').filter(function (b) { return b.venue === venue; })[0] || {}).personId;
   Object.keys(per).forEach(function (pid) {
-    var p = find_('People', 'id', pid); if (!p || !p.email || RL.norm(p.email) === admin) return;
+    var p = find_('People', 'id', pid); if (!p || !p.email || pid === me || RL.norm(p.email) === admin) return;
     var list = per[pid].sort(function (a, b) { return RL.window(a)[0] - RL.window(b)[0]; }).map(function (s) {
       return '<tr><td style="padding:4px 14px 4px 0">' + RL.prettyDate(s.date) + '</td><td style="padding:4px 0">' + RL.prettyTime(s.start) + '–' + RL.prettyTime(s.actualEnd || s.end) + (s.actualEnd && s.actualEnd !== s.end ? ' (finished ' + RL.prettyTime(s.actualEnd) + ')' : '') + '</td></tr>';
     }).join('');
