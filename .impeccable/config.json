@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-08T05:42:45.932Z",
+        "reason": "user confirmed: keep hero as is (incl. its red shadow); green hit is the offset hover shadow on venue cards, absent in rendered scans"
+      }
+    ]
+  }
+}
