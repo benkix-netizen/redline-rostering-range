@@ -460,6 +460,7 @@
         day: dayName,
         setTime: `${to12hLabel(start.hour, start.minute)} – ${to12hLabel(end.hour, end.minute)}`,
         assignedDJ: (r[4] || "").trim(),
+        closed: /^closed\b/i.test((r[5] || "").trim()), // NOTES says the venue is shut
         dayNum, monthIdx, year
       });
     }
@@ -821,7 +822,9 @@
         const isMine = selectedDJ && slot.assignedDJ === selectedDJ;
         const row = document.createElement("div");
         row.className = "set-row" + (isMine ? " mine" : selectedDJ ? " dimmed" : "");
-        const djLabel = slot.assignedDJ
+        const djLabel = slot.closed
+          ? `<span class="set-dj unassigned">Closed 🔒</span>`
+          : slot.assignedDJ
           ? `<span class="set-dj">${slot.assignedDJ}</span>`
           : `<span class="set-dj unassigned">Unassigned</span>`;
         row.innerHTML = `<div class="set-info"><span class="set-time">${slot.setTime}</span>${djLabel}</div>`;
