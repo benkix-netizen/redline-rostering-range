@@ -624,12 +624,12 @@
     const mySlots = selectedDJ
       ? events.flatMap(ev => ev.slots.filter(s => s.assigned === selectedDJ).map(s => ({ ev, s })))
       : [];
-    const email = selectedDJ ? eventsEmailMap[selectedDJ] : null;
+    const email = selectedDJ ? emailFor(selectedDJ, eventsEmailMap[selectedDJ]) : null;
 
     const titleWrap = document.createElement("div");
     titleWrap.className = "venue-title";
     titleWrap.innerHTML = `<span class="label">Special Events — ${MONTHS[new Date().getMonth()]} ${new Date().getFullYear()}</span>`;
-    if (selectedDJ && mySlots.length > 0 && email) {
+    if (selectedDJ && mySlots.length > 0) {
       const allBtn = document.createElement("button");
       allBtn.className = "cal-btn";
       allBtn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add my sets';
@@ -674,22 +674,14 @@
             : `<span class="set-dj unassigned">Unassigned</span>`;
           row.innerHTML = `<div class="set-info"><span class="set-time">${slot.role} · ${formatShortTime(slot.start)}–${formatShortTime(slot.end)}${slot.room ? " (" + slot.room + ")" : ""}</span>${djLabel}</div>`;
           if (isMine) {
-            if (email) {
-              const btn = document.createElement("button");
-              btn.className = "cal-btn small";
-              btn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add';
-              btn.onclick = () => {
-                const vevent = buildEventVevent(ev, slot, selectedDJ, email);
-                if (vevent) downloadIcs(`${slugify(ev.label)}-${slugify(slot.role)}-${ev.date}.ics`, [vevent]);
-              };
-              row.appendChild(btn);
-            } else {
-              const note = document.createElement("span");
-              note.style.fontSize = "11px";
-              note.style.color = "#8a8a90";
-              note.textContent = "No email on file";
-              row.appendChild(note);
-            }
+            const btn = document.createElement("button");
+            btn.className = "cal-btn small";
+            btn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add';
+            btn.onclick = () => {
+              const vevent = buildEventVevent(ev, slot, selectedDJ, email);
+              if (vevent) downloadIcs(`${slugify(ev.label)}-${slugify(slot.role)}-${ev.date}.ics`, [vevent]);
+            };
+            row.appendChild(btn);
           }
           card.appendChild(row);
         });
@@ -704,12 +696,12 @@
     col.className = "venue-col neo";
 
     const mySlots = selectedDJ ? slots.filter(s => s.assigned === selectedDJ) : [];
-    const email = selectedDJ ? neoEmailMap[selectedDJ] : null;
+    const email = selectedDJ ? emailFor(selectedDJ, neoEmailMap[selectedDJ]) : null;
 
     const titleWrap = document.createElement("div");
     titleWrap.className = "venue-title";
     titleWrap.innerHTML = `<span class="label">Neo — ${MONTHS[new Date().getMonth()]} ${new Date().getFullYear()}</span>`;
-    if (selectedDJ && mySlots.length > 0 && email) {
+    if (selectedDJ && mySlots.length > 0) {
       const allBtn = document.createElement("button");
       allBtn.className = "cal-btn";
       allBtn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add my sets';
@@ -759,22 +751,14 @@
           const timeText = slot.end ? `${formatShortTime(slot.start)}–${formatShortTime(slot.end)}` : formatShortTime(slot.start);
           row.innerHTML = `<div class="set-info"><span class="set-time">${slot.role} · ${timeText}</span>${djLabel}</div>`;
           if (isMine) {
-            if (email) {
-              const btn = document.createElement("button");
-              btn.className = "cal-btn small";
-              btn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add';
-              btn.onclick = () => {
-                const vevent = buildNeoVevent(slot, selectedDJ, email);
-                if (vevent) downloadIcs(`neo-${slugify(slot.role)}-${slot.date}.ics`, [vevent]);
-              };
-              row.appendChild(btn);
-            } else {
-              const note = document.createElement("span");
-              note.style.fontSize = "11px";
-              note.style.color = "#8a8a90";
-              note.textContent = "No email on file";
-              row.appendChild(note);
-            }
+            const btn = document.createElement("button");
+            btn.className = "cal-btn small";
+            btn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add';
+            btn.onclick = () => {
+              const vevent = buildNeoVevent(slot, selectedDJ, email);
+              if (vevent) downloadIcs(`neo-${slugify(slot.role)}-${slot.date}.ics`, [vevent]);
+            };
+            row.appendChild(btn);
           }
           card.appendChild(row);
         });
@@ -789,12 +773,12 @@
     col.className = `venue-col ${venue.key}`;
 
     const mySlots = selectedDJ ? slots.filter(s => s.assignedDJ === selectedDJ) : [];
-    const email = selectedDJ ? currentEmailMaps[venue.key]?.[selectedDJ] : null;
+    const email = selectedDJ ? emailFor(selectedDJ, currentEmailMaps[venue.key]?.[selectedDJ]) : null;
 
     const titleWrap = document.createElement("div");
     titleWrap.className = "venue-title";
     titleWrap.innerHTML = `<span class="label">${venue.name} — ${MONTHS[monthIdx]} ${year}</span>`;
-    if (selectedDJ && mySlots.length > 0 && email) {
+    if (selectedDJ && mySlots.length > 0) {
       const allBtn = document.createElement("button");
       allBtn.className = "cal-btn";
       allBtn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add my sets';
@@ -842,22 +826,14 @@
           : `<span class="set-dj unassigned">Unassigned</span>`;
         row.innerHTML = `<div class="set-info"><span class="set-time">${slot.setTime}</span>${djLabel}</div>`;
         if (isMine) {
-          if (email) {
-            const btn = document.createElement("button");
-            btn.className = "cal-btn small";
-            btn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add';
-            btn.onclick = () => {
-              const vevent = buildVevent(venue, slot, selectedDJ, email);
-              if (vevent) downloadIcs(`${slugify(venue.name)}-${slugify(selectedDJ)}-${slugify(slot.dateLabel)}.ics`, [vevent]);
-            };
-            row.appendChild(btn);
-          } else {
-            const note = document.createElement("span");
-            note.style.fontSize = "11px";
-            note.style.color = "#8a8a90";
-            note.textContent = "No email on file";
-            row.appendChild(note);
-          }
+          const btn = document.createElement("button");
+          btn.className = "cal-btn small";
+          btn.innerHTML = '<i class="ti ti-calendar-plus"></i> Add';
+          btn.onclick = () => {
+            const vevent = buildVevent(venue, slot, selectedDJ, email);
+            if (vevent) downloadIcs(`${slugify(venue.name)}-${slugify(selectedDJ)}-${slugify(slot.dateLabel)}.ics`, [vevent]);
+          };
+          row.appendChild(btn);
         }
         card.appendChild(row);
       });
@@ -867,29 +843,34 @@
     return col;
   }
 
+  // The venue's own email for this DJ, else one from any other venue, else
+  // null. Calendar export works without one (the invite just has no attendee),
+  // matching the Events roster, which no longer needs an email either.
+  function emailFor(name, preferred) {
+    return preferred
+      || VENUES.map(v => currentEmailMaps[v.key]?.[name]).find(Boolean)
+      || eventsEmailMap[name] || neoEmailMap[name] || null;
+  }
+
   // Each venue column's own "Add my sets" only covers that venue, so a DJ
   // booked across several venues needs one export spanning all of them.
-  // A venue with no email on file for the DJ borrows one from another venue.
   function renderAllSetsButton(selectedDJ) {
     const row = document.getElementById("all-sets-row");
     row.innerHTML = "";
     row.style.display = "none";
     if (!selectedDJ) return;
 
-    const venueEmail = key => currentEmailMaps[key]?.[selectedDJ];
-    const fallbackEmail = VENUES.map(v => venueEmail(v.key)).find(Boolean)
-      || eventsEmailMap[selectedDJ] || neoEmailMap[selectedDJ] || null;
 
     const vevents = [
       ...currentResults.flatMap(({ venue, slots }) => slots
         .filter(s => s.assignedDJ === selectedDJ)
-        .map(s => buildVevent(venue, s, selectedDJ, venueEmail(venue.key) || fallbackEmail))),
+        .map(s => buildVevent(venue, s, selectedDJ, emailFor(selectedDJ, currentEmailMaps[venue.key]?.[selectedDJ])))),
       ...eventsData.flatMap(ev => ev.slots
         .filter(s => s.assigned === selectedDJ)
-        .map(s => buildEventVevent(ev, s, selectedDJ, eventsEmailMap[selectedDJ] || fallbackEmail))),
+        .map(s => buildEventVevent(ev, s, selectedDJ, emailFor(selectedDJ, eventsEmailMap[selectedDJ])))),
       ...neoSlots
         .filter(s => s.assigned === selectedDJ)
-        .map(s => buildNeoVevent(s, selectedDJ, neoEmailMap[selectedDJ] || fallbackEmail))
+        .map(s => buildNeoVevent(s, selectedDJ, emailFor(selectedDJ, neoEmailMap[selectedDJ])))
     ].filter(Boolean);
     if (vevents.length === 0) return;
 
