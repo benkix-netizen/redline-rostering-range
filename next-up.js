@@ -103,6 +103,7 @@
         var y = mi < monthIdx ? year + 1 : year;
         var s = clock(r[1]), e = clock(r[2]);
         if (!s || !e || !/^\d/.test(String(r[1]).trim())) continue;
+        if (/^closed\b/i.test(String(r[5] || "").trim())) continue; // venue shut that night
         out.push({
           date: iso(y, mi, +dm[1]), start: s, time: label12(s) + "–" + label12(e),
           venue: venue.key, venueName: venue.name, who: (r[4] || "").trim(), role: ""
