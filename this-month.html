@@ -895,11 +895,30 @@
     container.appendChild(renderNeoColumn(neoSlots, selectedDJ, neoEmailMap));
   }
 
-  function populateDjPicker() {
+  // Active names on the Events sheet's Crew tab. Guest DJs booked for a
+  // one-off event aren't on it, so they stay out of the picker.
+  async function fetchEventsCrewNames() {
+    const rows = await fetchCsvBySheetName(EVENTS_SHEET_ID, "Crew");
+    const names = new Set();
+    if (rows.length < 2) return names;
+    const head = rows[0].map(h => h.trim());
+    const ni = head.indexOf("Name"), ai = head.indexOf("Active");
+    rows.slice(1).forEach(r => {
+      const name = (r[ni] || "").trim();
+      const active = ai < 0 ? "" : (r[ai] || "").trim().toUpperCase();
+      if (name && active !== "FALSE") names.add(name);
+    });
+    return names;
+  }
+
+  async function populateDjPicker() {
     const names = new Set();
     currentResults.forEach(({ slots }) => slots.forEach(s => { if (s.assignedDJ) names.add(s.assignedDJ); }));
-    eventsData.forEach(ev => ev.slots.forEach(s => { if (s.assigned) names.add(s.assigned); }));
     neoSlots.forEach(s => { if (s.assigned) names.add(s.assigned); });
+    // Special events: only regulars (venue crew or the Events Crew tab), not one-off guests.
+    let eventsCrew = new Set();
+    try { eventsCrew = await fetchEventsCrewNames(); } catch (e) { /* keep venue names only */ }
+    eventsData.forEach(ev => ev.slots.forEach(s => { if (s.assigned && eventsCrew.has(s.assigned)) names.add(s.assigned); }));
     const picker = document.getElementById("dj-picker");
     [...names].sort().forEach(name => {
       const opt = document.createElement("option");

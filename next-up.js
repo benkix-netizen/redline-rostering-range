@@ -133,6 +133,22 @@
     });
   }
 
+  // Active names on the Events sheet's Crew tab (regulars, not one-off guests).
+  function eventsCrew() {
+    return fetchCsv(EVENTS_SHEET_ID, "Crew").then(function (rows) {
+      var names = {};
+      if (!rows || rows.length < 2) return names;
+      var head = rows[0].map(function (h) { return String(h).trim(); });
+      var ni = head.indexOf("Name"), ai = head.indexOf("Active");
+      rows.slice(1).forEach(function (r) {
+        var name = (r[ni] || "").trim();
+        var active = ai < 0 ? "" : (r[ai] || "").trim().toUpperCase();
+        if (name && active !== "FALSE") names[name] = true;
+      });
+      return names;
+    });
+  }
+
   function loadAll() {
     var now = new Date(), jobs = [];
     [0, 1].forEach(function (off) {
@@ -140,11 +156,12 @@
       VENUES.forEach(function (v) { jobs.push(venueMonth(v, d.getMonth(), d.getFullYear())); });
     });
     jobs.push(eventsSlots());
-    return Promise.all(jobs).then(function (parts) {
+    return Promise.all([Promise.all(jobs), eventsCrew()]).then(function (out) {
+      var parts = out[0];
       var failed = parts.every(function (p) { return p === null; });
       var all = [];
       parts.forEach(function (p) { if (p) all = all.concat(p); });
-      return { failed: failed, slots: all };
+      return { failed: failed, slots: all, eventsCrew: out[1] };
     });
   }
 
@@ -222,7 +239,10 @@
       .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : sortMinutes(a.start) - sortMinutes(b.start); });
 
     var names = {};
-    res.slots.forEach(function (s) { if (s.who) names[s.who] = true; });
+    res.slots.forEach(function (s) {
+      // Special-event guests aren't regulars: only list them if they're on the Events Crew tab.
+      if (s.who && (s.venue !== "events" || res.eventsCrew[s.who])) names[s.who] = true;
+    });
     Object.keys(names).sort(function (a, b) { return a.localeCompare(b); }).forEach(function (n) {
       var o = document.createElement("option");
       o.value = n; o.textContent = n;
