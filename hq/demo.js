@@ -175,7 +175,7 @@ var Demo = (function () {
     'me.availability': function (b, p) {
       var rows = (b.answers || []).filter(function (x) { return ['yes', 'maybe', 'no'].indexOf(x.answer) >= 0; })
         .map(function (x) { return Object.assign({ at: NOW.iso, personId: p.id, role: 'DJ', note: '' }, x); });
-      D.avail = D.avail.concat(rows); return { saved: rows.length };
+      D.avail = D.avail.concat(rows); return { saved: rows.length, emailed: rows.length > 0 };
     },
     'me.confirm': function (b, p) { var s = by('id', b.shiftId, D.shifts); s.status = 'confirmed'; s.confirmedAt = NOW.iso; return { msg: 'Confirmed' }; },
     'me.drop': function (b, p) { var r = { id: id('R'), type: 'drop', shiftId: b.shiftId, fromId: p.id, toId: '', status: 'open', reason: 'dropped', createdAt: NOW.iso, note: b.note || '' }; D.requests.push(r); return { request: r }; },

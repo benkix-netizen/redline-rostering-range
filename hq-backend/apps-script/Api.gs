@@ -148,7 +148,9 @@ function meRoute_(a, b, p) {
       return { at: n.iso, personId: p.id, date: x.date, venue: x.venue, role: x.role || 'DJ', position: x.position || '', start: x.start || '', answer: RL.norm(x.answer), note: x.note || '' };
     }).filter(function (x) { return ['yes', 'maybe', 'no'].indexOf(x.answer) >= 0 && x.date >= n.date; });
     appendMany_('Availability', rowsOut);
-    return { saved: rowsOut.length };
+    var receipt = false;
+    if (rowsOut.length) { try { receipt = availReceipt_(p, rowsOut); } catch (e) { console.error('availability receipt: ' + e); } }
+    return { saved: rowsOut.length, emailed: receipt };
   }
   if (a === 'me.confirm') return confirm_(b.shiftId, p.id);
   if (a === 'me.drop') return { request: dropOut_(p.id, b.shiftId, b.note) };

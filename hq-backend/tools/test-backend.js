@@ -39,6 +39,11 @@ const mu = seed.people.find(p => p.name === 'Mu');
 r = env.post({ action: 'me.get', t: mu.token }); ok(r.ok && r.shifts.length >= 5 && r.months.length === 2 && r.slots.length > 0, 'me.get for Mu: ' + r.shifts.length + ' sets');
 r = env.post({ action: 'me.availability', t: mu.token, answers: [{ date: '2027-01-02', venue: 'LKF', position: 'Open', start: '20:30', answer: 'yes' }, { date: '2027-01-02', venue: 'LKF', position: 'Main', start: '22:00', answer: 'bogus' }] });
 ok(r.ok && r.saved === 1, 'availability saved (bad answer dropped)');
+{ const rc = env.mails.filter(m => /^Availability received — January/.test(m.subject)).slice(-1)[0];
+  ok(r.emailed && rc && rc.to === mu.email && /Open 8:30pm/.test(rc.htmlBody) && />Yes</.test(rc.htmlBody) && /On time/.test(rc.htmlBody) && rc.htmlBody.indexOf('&tab=avail') > 0, 'availability receipt emailed with answers, on-time status and change link');
+  env.mails.length = 0;
+  env.post({ action: 'me.availability', t: mu.token, answers: [{ date: '2027-01-02', venue: 'LKF', position: 'Open', start: '20:30', answer: 'maybe' }] });
+  const rc2 = env.mails[0]; const row = /Sat 2 Jan<\/td><td[^>]*>[^<]*Open 8:30pm<\/td><td[^>]*>(\w+)</.exec(rc2 ? rc2.htmlBody : ''); ok(row && row[1] === 'Maybe' && (rc2.htmlBody.match(/Sat 2 Jan<\/td><td[^>]*>[^<]*Open 8:30pm/g) || []).length === 1, 'second receipt shows the latest answer only'); }
 r = env.post({ action: 'me.swap', t: mu.token, shiftId: 'S0001' }); ok(!r.ok, "can't swap someone else's set");
 env.mails.length = 0;
 r = env.post({ action: 'me.swap', t: mu.token, shiftId: 'S0025', toId: 'P006', note: 'family thing' }); ok(r.ok && env.mails[0].to === 'benki@redlineartistry.com', 'swap request emails admin');
@@ -123,6 +128,7 @@ env.run("rows_('Shifts').filter(function(s){return s.date.slice(0,7)==='2027-01'
 });
 const byP = {}; ans.forEach(([n, s]) => (byP[n] = byP[n] || []).push({ date: s.date, venue: s.venue, position: s.position, start: s.start, answer: 'yes' }));
 Object.keys(byP).forEach(n => env.post({ action: 'me.availability', t: seed.people.find(p => p.name === n).token, answers: byP[n] }));
+ok(env.mails.filter(m => /^Availability received/.test(m.subject)).length === Object.keys(byP).length, 'one receipt per DJ who sent availability'); env.mails.length = 0;
 r = env.post(Object.assign({ action: 'admin.autofill', month: '2027-01', venue: 'all' }, K));
 ok(r.ok && r.filled > 20 && env.mails.length === 0, 'auto-fill filled ' + r.filled + ', left ' + r.left + ', no emails');
 const thu = env.run("rows_('Shifts').filter(function(s){return s.venue==='LKF'&&s.date==='2027-01-14'})");

@@ -120,3 +120,41 @@ function mailPublished_(personId, sets, month) {
     '<p>All good? One tap confirms them all.</p>' + button_(link_('confirmall', { p: p.id, m: month }), '✅ Confirm all ' + sets.length) +
     '<p>Can\'t do one of them? Open <a href="' + profileUrl_(p) + '">your roster page</a> and tap “Can\'t make it” or “Ask to swap” on that set.</p>');
 }
+
+/**
+ * Receipt after a DJ saves availability: everything we now hold for each month
+ * they touched (latest answer per set wins), whether it arrived on time, and a
+ * button back to their availability tab to change anything.
+ */
+function availReceipt_(p, saved) {
+  if (!p.email) return false;
+  var months = {}; saved.forEach(function (x) { months[x.date.slice(0, 7)] = 1; });
+  months = Object.keys(months).sort();
+  var all = rows_('Availability').filter(function (a) { return a.personId === p.id && months.indexOf(String(a.date).slice(0, 7)) >= 0; });
+  var latest = {}, first = {};
+  all.forEach(function (a) {
+    var k = [a.date, a.venue, a.position, a.start, a.role].join('|');
+    latest[k] = a;
+    var m = String(a.date).slice(0, 7); if (!first[m] || String(a.at) < first[m]) first[m] = String(a.at);
+  });
+  var venues = {}; rows_('Venues').forEach(function (v) { venues[v.code] = v.name || v.code; });
+  var label = { yes: ['Yes', '#0a7d3b'], maybe: ['Maybe', '#b26a00'], no: ['No', '#888'] };
+  var dl = deadlineDay_(), html = '<p>Hi ' + esc_(p.name) + ', thanks — we’ve got your availability. Here’s everything we have for you:</p>';
+  months.forEach(function (m) {
+    var d = RL.availDeadline(m, dl), sentDay = first[m].slice(0, 10), onTime = sentDay <= d.date;
+    var rows = Object.keys(latest).map(function (k) { return latest[k]; }).filter(function (a) { return String(a.date).slice(0, 7) === m; })
+      .sort(function (a, b) { return (a.date + a.venue + (RL.toMin(a.start) < 420 ? 1440 + RL.toMin(a.start) : RL.toMin(a.start))) < (b.date + b.venue + (RL.toMin(b.start) < 420 ? 1440 + RL.toMin(b.start) : RL.toMin(b.start))) ? -1 : 1; });
+    var counts = { yes: 0, maybe: 0, no: 0 }; rows.forEach(function (a) { counts[a.answer] = (counts[a.answer] || 0) + 1; });
+    html += '<h3 style="margin:18px 0 4px">' + esc_(RL.monthName(m) + ' ' + m.slice(0, 4)) + '</h3>' +
+      '<p style="margin:0 0 8px;color:' + (onTime ? '#0a7d3b' : '#b26a00') + '">' + (onTime ? 'On time' : 'Received after the ' + esc_(RL.prettyDate(d.date)) + ' deadline — you’ll be offered sets that are still open') +
+      ' · ' + counts.yes + ' yes, ' + counts.maybe + ' maybe, ' + counts.no + ' no</p>' +
+      '<table style="border-collapse:collapse;width:100%;font-size:14px">' + rows.map(function (a) {
+        var l = label[a.answer] || [a.answer, '#111'];
+        return '<tr style="border-top:1px solid #eee"><td style="padding:5px 8px 5px 0;white-space:nowrap">' + esc_(RL.prettyDate(a.date)) + '</td><td style="padding:5px 8px">' + esc_(venues[a.venue] || a.venue) +
+          (a.position ? ' · ' + esc_(a.position) : '') + (a.start ? ' ' + esc_(RL.prettyTime(a.start)) : '') + '</td><td style="padding:5px 0;font-weight:700;color:' + l[1] + '">' + l[0] + '</td></tr>';
+      }).join('') + '</table>';
+  });
+  html += '<p style="margin-top:16px">Something wrong, or plans changed? You can update your answers any time before the roster goes out.</p>' +
+    button_(profileUrl_(p) + '&tab=avail', 'Change my availability');
+  return send_(p.email, 'Availability received — ' + months.map(function (m) { return RL.monthName(m) + ' ' + m.slice(0, 4); }).join(', '), html);
+}

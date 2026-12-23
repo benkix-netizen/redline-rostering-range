@@ -757,7 +757,7 @@
     $('#save', main).onclick = function () {
       var list = Object.keys(changed).map(function (k) { var x = k.split('|'); return { date: x[0], venue: x[1], position: x[2], start: x[3], role: x[4], answer: changed[k] }; });
       if (!list.length) return toast('Nothing changed yet');
-      meApi('me.availability', { answers: list }).then(function (r) { toast('Saved ' + r.saved + ' answers — thanks!'); me(parseHash()); }).catch(fail);
+      meApi('me.availability', { answers: list }).then(function (r) { toast('Saved ' + r.saved + ' answers' + (r.emailed ? ' — we’ve emailed you a copy' : ' — thanks!')); me(parseHash()); }).catch(fail);
     };
   }
 
